@@ -6,11 +6,11 @@ JunTone 是面向 macOS 的本地音乐播放器与可定制音乐工作台。�
 
 ## 当前状态
 
-**项目初始化阶段，版本 0.0.1；不是已完成的播放器。**
+**当前版本 0.0.2：音乐目录授权与恢复；尚未接入应用内播放。**
 
-- 已有：可编译启动的 SwiftUI 主窗口、统一日志入口、沙盒权限声明、构建脚本与项目文档。
+- 已有：原生文件夹选择、单目录授权保存/重启恢复、后台递归统计 FLAC、重新扫描/更换目录、扫描取消与可恢复错误、统一日志。
 - 独立预研：原生音频 API 的解码/播放状态探针、系统 SQLite 的持久化探针。
-- 尚未实现：曲库导入、实际应用中的播放、搜索、封面、队列、LRC、可定制面板和布局保存。
+- 尚未实现：曲目索引/列表、实际应用中的播放、搜索、封面、队列、LRC、可定制面板和布局保存。
 - 应用运行依赖：Apple 系统框架，无第三方依赖。预研 SDK、媒体和构建产物均不提交。
 
 ## 平台与环境
@@ -38,6 +38,22 @@ Debug 应用位于 `.build/Build/Products/Debug/JunTone.app`。也可在 Xcode �
 
 使用本机 ad-hoc 签名（Sign to Run Locally），不需要 Apple Developer 团队。不承诺其他 Mac 可直接安装；没有 Developer ID 签名、公证、App Store 或自动发布配置。Bundle ID 暂定 `com.juntone.app`，正式发布前检查冲突。
 
+## 导入音乐目录
+
+点击“添加音乐文件夹”，在系统选择框中选择本地目录。应用会显示目录名称及递归找到的 FLAC 文件数量。下次启动自动恢复授权并重新统计；可更换目录、重新扫描或取消正在进行的扫描。
+
+当前只保存一个目录，新目录扫描成功且授权保存成功后才替换旧目录。取消选择/扫描或失败时保留旧授权。隐藏项目、软件包和符号链接跳过，子项目读取失败时显示跳过数量。
+
+FLAC 数量目前按文件扩展名统计，不代表音频解码、元数据索引或歌曲可播放验证。应用不复制或修改音乐文件；授权书签保存在应用沙盒的 Application Support 中。目录失效会提示重新选择。
+
+## 自动化测试
+
+```bash
+./Scripts/test.sh
+```
+
+XCTest 覆盖递归计数、中文/特殊字符路径、隐藏文件/符号链接、空目录/失效目录、取消、书签持久化、授权成对释放、过期书签刷新、保存失败和旧任务结果隔离。测试使用独立临时目录与可注入的授权替身；真实沙盒选择/重启另做 GUI 验证。
+
 ## 运行技术探针
 
 ```bash
@@ -56,14 +72,16 @@ Debug 应用位于 `.build/Build/Products/Debug/JunTone.app`。也可在 Xcode �
 JunTone.xcodeproj/       Xcode 工程和共享 Scheme
 JunTone/
   App/                  应用入口和最小主窗口
+  Features/Library/     目录授权、扫描、服务与界面状态
   Shared/               日志入口
   Resources/            沙盒 entitlements
 Research/               独立技术探针，不编入应用
+JunToneTests/           目录功能与异步状态 XCTest
 Scripts/                构建、启动、预研脚本
 docs/                   产品、架构、预研、验收和路线图
 ```
 
-Audio、Library、Playlist、Lyrics、Layout、Persistence 是后续逻辑边界；当前没有为了目录树创建空模块。业务功能开始时再建立对应代码与测试目标。
+Library 已开始实现。Audio、Playlist、Lyrics、Layout 和曲库 Persistence 仍是后续逻辑边界，不为目录树创建空模块。
 
 ## 文档
 

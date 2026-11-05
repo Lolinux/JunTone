@@ -6,6 +6,7 @@
 - 支持 macOS 26、27，仅 Apple Silicon / arm64，最低部署版本 26.0。
 - 源码托管于 `git@github.com:Lolinux/JunTone.git`。没有自动构建、自动发布或 App Store 的当前要求。
 - 初始化阶段只交付技术预研、文档、最小应用工程，不提前实现整个 MVP。
+- 初始化已完成；后续按用户逐项确认推进。当前 0.0.2 仅实现目录选择、授权恢复与 FLAC 数量统计，不扩大为完整播放器。
 - `docs/DECISIONS.md` 记录技术决定；`docs/RESEARCH.md` 记录证据；`docs/VALIDATION.md` 记录实际运行结果。
 
 ## 工作方式
@@ -37,7 +38,7 @@
 
 - 核心业务逻辑须有自动化测试；修复 Bug 时尽量增加有意义的回归测试。
 - 初始化壳工程不为尚不存在的业务逻辑添加假测试。
-- 构建使用 `./Scripts/build.sh`；预研使用 `./Scripts/research.sh`。
+- 构建使用 `./Scripts/build.sh`；自动化测试使用 `./Scripts/test.sh`；预研使用 `./Scripts/research.sh`。
 - 更新 README、验收状态与决策记录，确保文档对应实际实现。
 - 严格区分：文档确认、源码检查、编译通过、运行通过、人工体验通过。
 - 未实现或未运行的功能标记“未实现 / 未验证”，不能用模拟播放或单样本冒充 MVP 验收。

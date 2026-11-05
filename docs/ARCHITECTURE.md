@@ -1,10 +1,20 @@
 # JunTone 架构方案
 
-状态：初始化架构基线；下述业务模块尚未实现。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.2 已实现目录授权/恢复和 FLAC 计数；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
-单个 Xcode macOS App Target，Swift 6 语言模式，SwiftUI 主窗口，OSLog 日志。仅 arm64、最低 macOS 26.0；不依赖第三方包，不需要工程生成工具。音频和数据库探针位于 `Research/`，不属于应用 Target。
+一个 Xcode macOS App Target，加宿主式 XCTest Target，Swift 6 语言模式，SwiftUI 主窗口，OSLog 日志。仅 arm64、最低 macOS 26.0；不依赖第三方包，不需要工程生成工具。音频和数据库探针位于 `Research/`，不属于应用 Target。
+
+## 已实现的目录访问链路
+
+- `WelcomeView` 使用系统 `fileImporter` 选择单个目录，只呈现状态、名称、数量和操作。
+- `LibraryFolderModel` 隔离在 MainActor，持有可取消任务；使用请求 ID 防止已取消/被替换任务回写界面。
+- `LibraryFolderService` 是 actor，协调书签解析、授权、扫描与保存。每次成功获取 security scope 都用 `defer` 配对释放；跨后台扫描持有访问权。
+- `FLACFolderScanner` 在 detached task 中递归枚举，显式传递取消；按扩展名计数，跳过隐藏项、包和符号链接。不把失效根目录误判为 0 首，子项目失败可跳过并统计。
+- `SecurityScopedFolderAccess` 创建只读、app-scoped security bookmark，恢复时不弹系统 UI、不自动挂载卷。过期书签在有效授权内重新生成。
+- `FolderBookmarkStore` 原子写入沙盒 Application Support 下的 `JunTone/LibraryFolder.bookmark`。当前只有授权配置，无曲目数据库；新目录只有扫描和保存都成功后才替换旧配置。
+- `JunToneTests` 对扫描、文件持久化、服务的访问生命周期和模型的异步状态做自动化测试；涉及系统授权的真实端到端测试另用沙盒 GUI 完成。
 
 ## 技术选择
 
@@ -12,7 +22,7 @@
 - **音频：优先 Apple 原生 AVFAudio / AVFoundation。** 探针已验证 `AVAudioPlayer` 播放首批样本、`AVAudioFile` 解码、`AVURLAsset` 读取时长。后续先由 `NativeAudioEngine` 适配；实际稳定性与元数据能力仍须真实曲库验证。Core Audio 不直接进入首期业务代码。
 - **存储：系统 SQLite。** 未来通过仓储接口串行访问、显式事务和迁移。SwiftData 为对比项，本期不混用两种曲库数据库。
 - **偏好：UserDefaults。** 用于简单界面偏好和版本化布局值；它不是第二套曲库数据库。不把整份曲库或图片塞入偏好。
-- **测试：XCTest 或 Swift Testing。** 新增业务逻辑时建立测试 Target；本次用可失败退出的独立 API 探针和实际构建验证，无假业务测试。
+- **测试：XCTest。** 0.0.2 起建立宿主式单元测试 Target；初始化阶段的 API 探针继续独立保留。
 
 ## 逻辑边界
 
@@ -50,7 +60,7 @@ UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。�
 
 ## 沙盒、构建与发布
 
-工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。当前没有文件选择器，权限声明并不等于授权流程已验证。CLI 音频探针也不处于应用沙盒内。
+工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。0.0.2 已在真实沙盒应用中验证目录选择、重启恢复、重扫和删除临时目录后的失效恢复；CLI 音频探针仍不提供沙盒播放证据。
 
 本机使用 ad-hoc 签名运行；构建日志明确提示此模式未启用 hardened runtime。工程保留 hardened runtime 设置用于未来正式签名，但不声称本机包具有正式分发保护。Developer ID、公证、下载隔离、其他机器安装与 App Store 尚未验证。
 

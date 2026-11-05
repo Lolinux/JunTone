@@ -4,6 +4,50 @@
     classes = {};
     objectVersion = 56;
     objects = {
+A0000000000000000000000A = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
+B0000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderAccess.swift; sourceTree = "<group>"; };
+A0000000000000000000000B = {isa = PBXBuildFile; fileRef = B0000000000000000000000B; };
+B0000000000000000000000B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLACFolderScanner.swift; sourceTree = "<group>"; };
+A0000000000000000000000C = {isa = PBXBuildFile; fileRef = B0000000000000000000000C; };
+B0000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFolderService.swift; sourceTree = "<group>"; };
+A0000000000000000000000D = {isa = PBXBuildFile; fileRef = B0000000000000000000000D; };
+B0000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFolderModel.swift; sourceTree = "<group>"; };
+A00000000000000000000014 = {isa = PBXBuildFile; fileRef = B00000000000000000000014; };
+B00000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFolderTests.swift; sourceTree = "<group>"; };
+A00000000000000000000015 = {isa = PBXBuildFile; fileRef = B00000000000000000000015; };
+B00000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFolderModelTests.swift; sourceTree = "<group>"; };
+
+B00000000000000000000020 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = JunToneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+C00000000000000000000010 = {isa = PBXGroup; children = (C00000000000000000000011, ); path = Features; sourceTree = "<group>"; };
+C00000000000000000000011 = {isa = PBXGroup; children = (B0000000000000000000000A, B0000000000000000000000B, B0000000000000000000000C, B0000000000000000000000D, ); path = Library; sourceTree = "<group>"; };
+C00000000000000000000020 = {isa = PBXGroup; children = (B00000000000000000000014, B00000000000000000000015, ); path = JunToneTests; sourceTree = "<group>"; };
+D00000000000000000000003 = {isa = PBXNativeTarget; buildConfigurationList = F00000000000000000000010; buildPhases = (E00000000000000000000010, E00000000000000000000011, ); buildRules = (); dependencies = (D00000000000000000000004, ); name = JunToneTests; productName = JunToneTests; productReference = B00000000000000000000020; productType = "com.apple.product-type.bundle.unit-test"; };
+D00000000000000000000004 = {isa = PBXTargetDependency; target = D00000000000000000000001; targetProxy = D00000000000000000000005; };
+D00000000000000000000005 = {isa = PBXContainerItemProxy; containerPortal = D00000000000000000000002; proxyType = 1; remoteGlobalIDString = D00000000000000000000001; remoteInfo = JunTone; };
+E00000000000000000000010 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000014, A00000000000000000000015, ); runOnlyForDeploymentPostprocessing = 0; };
+E00000000000000000000011 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+F00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (F00000000000000000000011, F00000000000000000000012, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+
+F00000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {
+BUNDLE_LOADER = "$(TEST_HOST)";
+TEST_HOST = "$(BUILT_PRODUCTS_DIR)/JunTone.app/Contents/MacOS/JunTone";
+CODE_SIGN_STYLE = Manual;
+CODE_SIGN_IDENTITY = "-";
+GENERATE_INFOPLIST_FILE = YES;
+PRODUCT_BUNDLE_IDENTIFIER = com.juntone.app.tests;
+PRODUCT_NAME = "$(TARGET_NAME)";
+LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks", );
+}; name = Debug; };
+F00000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = {
+BUNDLE_LOADER = "$(TEST_HOST)";
+TEST_HOST = "$(BUILT_PRODUCTS_DIR)/JunTone.app/Contents/MacOS/JunTone";
+CODE_SIGN_STYLE = Manual;
+CODE_SIGN_IDENTITY = "-";
+GENERATE_INFOPLIST_FILE = YES;
+PRODUCT_BUNDLE_IDENTIFIER = com.juntone.app.tests;
+PRODUCT_NAME = "$(TARGET_NAME)";
+LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks", );
+}; name = Release; };
         A00000000000000000000001 = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
         A00000000000000000000002 = {isa = PBXBuildFile; fileRef = B00000000000000000000002; };
         A00000000000000000000003 = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
@@ -12,12 +56,12 @@
         B00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLog.swift; sourceTree = "<group>"; };
         B00000000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JunTone.app; sourceTree = BUILT_PRODUCTS_DIR; };
         B00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = JunTone.entitlements; sourceTree = "<group>"; };
-        C00000000000000000000001 = {isa = PBXGroup; children = (C00000000000000000000002, C00000000000000000000006, ); sourceTree = "<group>"; };
-        C00000000000000000000002 = {isa = PBXGroup; children = (C00000000000000000000003, C00000000000000000000004, C00000000000000000000005, ); path = JunTone; sourceTree = "<group>"; };
+        C00000000000000000000001 = {isa = PBXGroup; children = (C00000000000000000000002, C00000000000000000000020, C00000000000000000000006, ); sourceTree = "<group>"; };
+        C00000000000000000000002 = {isa = PBXGroup; children = (C00000000000000000000003, C00000000000000000000004, C00000000000000000000005, C00000000000000000000010, ); path = JunTone; sourceTree = "<group>"; };
         C00000000000000000000003 = {isa = PBXGroup; children = (B00000000000000000000001, B00000000000000000000002, ); path = App; sourceTree = "<group>"; };
         C00000000000000000000004 = {isa = PBXGroup; children = (B00000000000000000000003, ); path = Shared; sourceTree = "<group>"; };
         C00000000000000000000005 = {isa = PBXGroup; children = (B00000000000000000000005, ); path = Resources; sourceTree = "<group>"; };
-        C00000000000000000000006 = {isa = PBXGroup; children = (B00000000000000000000004, ); name = Products; sourceTree = "<group>"; };
+        C00000000000000000000006 = {isa = PBXGroup; children = (B00000000000000000000004, B00000000000000000000020, ); name = Products; sourceTree = "<group>"; };
         D00000000000000000000001 = {
             isa = PBXNativeTarget;
             buildConfigurationList = F00000000000000000000002;
@@ -41,9 +85,9 @@
             productRefGroup = C00000000000000000000006;
             projectDirPath = "";
             projectRoot = "";
-            targets = (D00000000000000000000001, );
+            targets = (D00000000000000000000001, D00000000000000000000003, );
         };
-        E00000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, ); runOnlyForDeploymentPostprocessing = 0; };
+        E00000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, ); runOnlyForDeploymentPostprocessing = 0; };
         E00000000000000000000002 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         E00000000000000000000003 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         F00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (F00000000000000000000003, F00000000000000000000004, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
@@ -61,6 +105,7 @@
             SDKROOT = macosx;
             SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
             SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            ENABLE_TESTABILITY = YES;
             SWIFT_STRICT_CONCURRENCY = complete;
             SWIFT_VERSION = 6.0;
         }; name = Debug; };
@@ -83,7 +128,7 @@
             CODE_SIGN_IDENTITY = "-";
             CODE_SIGN_STYLE = Manual;
             COMBINE_HIDPI_IMAGES = YES;
-            CURRENT_PROJECT_VERSION = 1;
+            CURRENT_PROJECT_VERSION = 2;
             ENABLE_APP_SANDBOX = YES;
             ENABLE_HARDENED_RUNTIME = YES;
             ENABLE_PREVIEWS = YES;
@@ -91,7 +136,7 @@
             INFOPLIST_KEY_CFBundleDisplayName = "钧天";
             INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
             LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", );
-            MARKETING_VERSION = 0.0.1;
+            MARKETING_VERSION = 0.0.2;
             PRODUCT_BUNDLE_IDENTIFIER = com.juntone.app;
             PRODUCT_NAME = "$(TARGET_NAME)";
         }; name = Debug; };
@@ -100,14 +145,14 @@
             CODE_SIGN_IDENTITY = "-";
             CODE_SIGN_STYLE = Manual;
             COMBINE_HIDPI_IMAGES = YES;
-            CURRENT_PROJECT_VERSION = 1;
+            CURRENT_PROJECT_VERSION = 2;
             ENABLE_APP_SANDBOX = YES;
             ENABLE_HARDENED_RUNTIME = YES;
             GENERATE_INFOPLIST_FILE = YES;
             INFOPLIST_KEY_CFBundleDisplayName = "钧天";
             INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
             LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", );
-            MARKETING_VERSION = 0.0.1;
+            MARKETING_VERSION = 0.0.2;
             PRODUCT_BUNDLE_IDENTIFIER = com.juntone.app;
             PRODUCT_NAME = "$(TARGET_NAME)";
         }; name = Release; };

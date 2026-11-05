@@ -127,8 +127,18 @@ WAV 由脚本生成 440 Hz 短音频，其余生成样本由系统 `afconvert` �
 
 ## 后续验证优先级
 
-1. 沙盒目录选择、书签、重启授权、过期/失权处理。
+1. 沙盒目录选择、书签、重启授权、过期/失权处理（0.0.2 已完成基础验证，见下文及 VALIDATION）。
 2. 原生音频适配器的自然结束/错误事件、单曲真实听音与长文件。
 3. 带标签/封面的真实样本和至少 100 首曲库；MP3 CBR/VBR、更多采样率与损坏样本。
 4. macOS 26 实机运行与 UI 交互、布局恢复。
 5. 若原生引擎出现明确功能缺口，再做 libmpv arm64 链接/运行/打包实验。
+
+## 后续实测补充：真实 FLAC 与目录授权（2026-11-05）
+
+使用用户提供的 13 个真实 FLAC 文件作只读检查：均为 24 位 / 48 kHz / 双声道，原生 API 可读取时长并解码首块；均可提取标题、艺术家、专辑和 800×800 封面。内嵌歌词 4 个包含时间标签，9 个为纯文本，无独立 LRC。本次不提交曲目名称、个人路径、歌词、封面或音乐数据。
+
+重要发现：这些样本的 `AVAsset.commonMetadata` 返回空，但 `AVAsset.metadata` 可返回 `org.xiph.vorbis-comment` 元数据，标题等含 commonKey，封面可通过 dataValue 读取并交给 ImageIO 解码。因此后续元数据模块不能只依赖 commonMetadata，也不应据此错误判定原生 API 不支持 FLAC 标签。
+
+0.0.2 在应用真实沙盒中以系统文件选择框导入同一批样本，显示 13 个 FLAC，退出重启后保持访问且重扫数量一致。删除独立临时测试目录后，应用重启出现可恢复的授权提示，再选择真实目录可恢复使用。文件权限、过期书签和取消的细分边界还由注入替身的 XCTest 补充，不将模拟测试声称为全部真实系统行为验收。
+
+系统访问约定参考：[startAccessingSecurityScopedResource](https://developer.apple.com/documentation/foundation/url/startaccessingsecurityscopedresource())、[FileManager 递归枚举](https://developer.apple.com/documentation/foundation/filemanager/enumerator(at:includingpropertiesforkeys:options:errorhandler:))。
