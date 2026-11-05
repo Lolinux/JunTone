@@ -142,3 +142,11 @@ WAV 由脚本生成 440 Hz 短音频，其余生成样本由系统 `afconvert` �
 0.0.2 在应用真实沙盒中以系统文件选择框导入同一批样本，显示 13 个 FLAC，退出重启后保持访问且重扫数量一致。删除独立临时测试目录后，应用重启出现可恢复的授权提示，再选择真实目录可恢复使用。文件权限、过期书签和取消的细分边界还由注入替身的 XCTest 补充，不将模拟测试声称为全部真实系统行为验收。
 
 系统访问约定参考：[startAccessingSecurityScopedResource](https://developer.apple.com/documentation/foundation/url/startaccessingsecurityscopedresource())、[FileManager 递归枚举](https://developer.apple.com/documentation/foundation/filemanager/enumerator(at:includingpropertiesforkeys:options:errorhandler:))。
+
+## 后续实测补充：0.0.3 应用内单曲播放（2026-11-05）
+
+AVAudioPlayer 已通过 NativeAudioEngine actor 接入真实沙盒应用；授权资源持续覆盖初始化、播放、暂停和重播，停止/替换时释放。官方接口依据：[AVAudioPlayer](https://developer.apple.com/documentation/avfaudio/avaudioplayer)、[播放完成/解码错误代理](https://developer.apple.com/documentation/avfaudio/avaudioplayerdelegate)、[currentTime](https://developer.apple.com/documentation/avfaudio/avaudioplayer/currenttime)。
+
+原生音频集成测试实际验证了自然结束代理事件与重播，区别于初始化阶段仅检查 EOF 停止状态。应用内的 13 首真实 FLAC 均启动成功，代表样本完成暂停、暂停跳转/继续、播放中尾部跳转、自然结束、停止和重播验证。详细步骤及限制见 [VALIDATION.md](VALIDATION.md) 的 0.0.3 节。
+
+原生路线当前已满足所授权的单曲控制范围；没有新增第三方音频依赖。真实曲库长时间稳定性、元数据索引、更多格式与专业输出能力仍需后续验证。

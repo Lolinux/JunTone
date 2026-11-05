@@ -3,6 +3,7 @@ import Foundation
 struct LibraryFolderSummary: Equatable, Sendable {
     let name: String
     let scan: FolderScanResult
+    var bookmarkData: Data? = nil
 }
 
 protocol LibraryFolderServing: Sendable {
@@ -34,20 +35,21 @@ actor LibraryFolderService: LibraryFolderServing {
         let resolved: ResolvedFolder
         do { resolved = try access.resolveBookmark(data) }
         catch { throw LibraryFolderError.authorizationInvalid }
-        return try await scanAndSave(resolved.url, saveBookmark: resolved.isStale)
+        return try await scanAndSave(resolved.url, saveBookmark: resolved.isStale, existingBookmark: data)
     }
 
     func select(_ url: URL) async throws -> LibraryFolderSummary {
         try await scanAndSave(url, saveBookmark: true)
     }
 
-    private func scanAndSave(_ url: URL, saveBookmark: Bool) async throws -> LibraryFolderSummary {
+    private func scanAndSave(_ url: URL, saveBookmark: Bool, existingBookmark: Data? = nil) async throws -> LibraryFolderSummary {
         try Task.checkCancellation()
         guard access.startAccess(to: url) else { throw LibraryFolderError.authorizationInvalid }
         defer { access.stopAccess(to: url) }
 
         let scan = try await scanner.scan(url)
         try Task.checkCancellation()
+        var bookmarkData = existingBookmark
         if saveBookmark {
             let bookmark: Data
             do { bookmark = try access.createBookmark(for: url) }
@@ -55,7 +57,8 @@ actor LibraryFolderService: LibraryFolderServing {
             try Task.checkCancellation()
             do { try store.save(bookmark) }
             catch { throw LibraryFolderError.bookmarkSaveFailed }
+            bookmarkData = bookmark
         }
-        return LibraryFolderSummary(name: url.lastPathComponent, scan: scan)
+        return LibraryFolderSummary(name: url.lastPathComponent, scan: scan, bookmarkData: bookmarkData)
     }
 }

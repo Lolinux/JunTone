@@ -1,0 +1,61 @@
+import SwiftUI
+
+struct PlaybackControls: View {
+    let model: PlaybackModel
+    @State private var isScrubbing = false
+    @State private var scrubPosition: TimeInterval = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(model.selectedTrack?.title ?? "选择一首歌曲开始播放")
+                .font(.headline)
+                .lineLimit(2)
+            HStack {
+                Text(model.isLoading ? "正在加载…" : model.snapshot.state.rawValue)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Self.time(isScrubbing ? scrubPosition : model.snapshot.position)) / \(Self.time(model.snapshot.duration))")
+                    .monospacedDigit()
+                    .accessibilityIdentifier("playback-time")
+            }
+            Slider(
+                value: Binding(get: { isScrubbing ? scrubPosition : model.snapshot.position }, set: { scrubPosition = $0 }),
+                in: 0...max(1, model.snapshot.duration),
+                onEditingChanged: { editing in
+                    if editing { scrubPosition = model.snapshot.position; isScrubbing = true }
+                    else { isScrubbing = false; model.seek(to: scrubPosition) }
+                }
+            )
+            .disabled(!model.canSeek)
+            .accessibilityLabel("播放进度")
+            .accessibilityValue(Self.time(isScrubbing ? scrubPosition : model.snapshot.position))
+
+            HStack(spacing: 16) {
+                Button(model.snapshot.state == .playing ? "暂停" : "播放", systemImage: model.snapshot.state == .playing ? "pause.fill" : "play.fill") {
+                    model.togglePlayback()
+                }
+                .disabled(model.selectedTrack == nil || model.isLoading || model.isCommandRunning)
+                Button("停止", systemImage: "stop.fill") { model.stop() }
+                    .disabled(model.selectedTrack == nil)
+                Spacer()
+                Button("后退10秒", systemImage: "gobackward.10") { model.seek(to: model.snapshot.position - 10) }
+                    .disabled(!model.canSeek)
+                Button("前进10秒", systemImage: "goforward.10") { model.seek(to: model.snapshot.position + 10) }
+                    .disabled(!model.canSeek)
+            }
+            if let error = model.errorMessage {
+                Text(error).foregroundStyle(.red).accessibilityLabel("播放错误：\(error)")
+            }
+        }
+        .padding(20)
+        .onChange(of: model.selectedTrack) { isScrubbing = false }
+        .onChange(of: model.snapshot.state) {
+            if [.idle, .stopped, .failed].contains(model.snapshot.state) { isScrubbing = false }
+        }
+    }
+
+    static func time(_ seconds: TimeInterval) -> String {
+        let total = seconds.isFinite ? Int(min(max(0, seconds), 359_999)) : 0
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}

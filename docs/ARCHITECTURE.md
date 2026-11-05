@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.2 已实现目录授权/恢复和 FLAC 计数；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.3 已实现目录授权/恢复、内存 FLAC 列表和单曲播放；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -11,15 +11,24 @@
 - `WelcomeView` 使用系统 `fileImporter` 选择单个目录，只呈现状态、名称、数量和操作。
 - `LibraryFolderModel` 隔离在 MainActor，持有可取消任务；使用请求 ID 防止已取消/被替换任务回写界面。
 - `LibraryFolderService` 是 actor，协调书签解析、授权、扫描与保存。每次成功获取 security scope 都用 `defer` 配对释放；跨后台扫描持有访问权。
-- `FLACFolderScanner` 在 detached task 中递归枚举，显式传递取消；按扩展名计数，跳过隐藏项、包和符号链接。不把失效根目录误判为 0 首，子项目失败可跳过并统计。
+- `FLACFolderScanner` 在 detached task 中递归枚举，显式传递取消；按扩展名计数，返回排序后的相对路径曲目列表，跳过隐藏项、包和符号链接。不把失效根目录误判为 0 首，子项目失败可跳过并统计。
 - `SecurityScopedFolderAccess` 创建只读、app-scoped security bookmark，恢复时不弹系统 UI、不自动挂载卷。过期书签在有效授权内重新生成。
 - `FolderBookmarkStore` 原子写入沙盒 Application Support 下的 `JunTone/LibraryFolder.bookmark`。当前只有授权配置，无曲目数据库；新目录只有扫描和保存都成功后才替换旧配置。
 - `JunToneTests` 对扫描、文件持久化、服务的访问生命周期和模型的异步状态做自动化测试；涉及系统授权的真实端到端测试另用沙盒 GUI 完成。
 
+## 已实现的单曲播放链路
+
+- `LibraryTrack` 只保存相对路径，名称回退为文件名；`LibraryFolderSummary` 将对应书签数据和列表一起传递，避免换目录时误用另一份授权。列表只驻留内存，无 SQLite 曲目索引。
+- `PlaybackFileAccess` 解析该书签、取得访问权，检查相对路径和规范化后的目录边界，拒绝路径穿越、缺失文件和符号链接。`ScopedAudioFile` 作为不可变资源持有访问权，析构时配对释放。
+- `AudioEngine` 协议隔离 UI；`NativeAudioEngine` actor 独占 AVAudioPlayer，初始化/准备和控制不在 MainActor 中执行，不跨隔离域传递 AVAudioPlayer。
+- 引擎将当前 `ScopedAudioFile` 保留到停止、替换或清空；暂停/自然结束保留当前文件以便继续/重播。完成/解码错误代理经异步事件转回 actor，通过 session ID 忽略过期事件；跳转也更新事件 session。
+- `PlaybackModel` 在 MainActor 管理加载、命令和 200ms 时钟同步。请求标识隔离旧加载结果；命令标识防止旧时钟快照覆盖跳转/暂停。加载中停止会取消加载，不允许旧结果触发播放。
+- `PlaybackControls` 仅绑定状态和发出命令，拖动时暂存滑块位置，松手提交跳转。停止回零；暂停跳转不自动播放；播完停留在总时长且不自动切歌。
+
 ## 技术选择
 
 - **界面：SwiftUI，必要处补 AppKit。** SwiftUI 负责状态到界面的呈现；复杂分栏尺寸回报、原生表格交互或拖放如果难以稳定实现，再做小范围 AppKit 适配。
-- **音频：优先 Apple 原生 AVFAudio / AVFoundation。** 探针已验证 `AVAudioPlayer` 播放首批样本、`AVAudioFile` 解码、`AVURLAsset` 读取时长。后续先由 `NativeAudioEngine` 适配；实际稳定性与元数据能力仍须真实曲库验证。Core Audio 不直接进入首期业务代码。
+- **音频：Apple 原生 AVFAudio / AVFoundation。** `NativeAudioEngine` 已接入应用单曲播放；探针与测试继续使用 AVAudioFile/AVURLAsset 验证辅助能力。长期稳定性和元数据索引仍需真实曲库验证，Core Audio 不直接进入首期业务代码。
 - **存储：系统 SQLite。** 未来通过仓储接口串行访问、显式事务和迁移。SwiftData 为对比项，本期不混用两种曲库数据库。
 - **偏好：UserDefaults。** 用于简单界面偏好和版本化布局值；它不是第二套曲库数据库。不把整份曲库或图片塞入偏好。
 - **测试：XCTest。** 0.0.2 起建立宿主式单元测试 Target；初始化阶段的 API 探针继续独立保留。
@@ -60,7 +69,7 @@ UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。�
 
 ## 沙盒、构建与发布
 
-工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。0.0.2 已在真实沙盒应用中验证目录选择、重启恢复、重扫和删除临时目录后的失效恢复；CLI 音频探针仍不提供沙盒播放证据。
+工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。0.0.2 已验证目录访问链路；0.0.3 已在真实沙盒应用中验证 13 首 FLAC 启动播放和单曲控制。CLI 探针不替代应用内验证。
 
 本机使用 ad-hoc 签名运行；构建日志明确提示此模式未启用 hardened runtime。工程保留 hardened runtime 设置用于未来正式签名，但不声称本机包具有正式分发保护。Developer ID、公证、下载隔离、其他机器安装与 App Store 尚未验证。
 

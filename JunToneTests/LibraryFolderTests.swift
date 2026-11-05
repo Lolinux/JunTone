@@ -27,7 +27,9 @@ final class LibraryFolderTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: root.appending(path: "linked-directory"), withDestinationURL: nested)
 
         let result = try await FLACFolderScanner().scan(root)
-        XCTAssertEqual(result, FolderScanResult(flacCount: 2, skippedItemCount: 0))
+        XCTAssertEqual(result.flacCount, 2)
+        XCTAssertEqual(result.skippedItemCount, 0)
+        XCTAssertEqual(Set(result.tracks.map(\.relativePath)), ["one.flac", "中文 空格 & 子目录/two.FLAC"])
     }
 
     func testEmptyFolderIsValid() async throws {

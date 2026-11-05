@@ -1,0 +1,164 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class PlaybackModel {
+    private(set) var selectedTrack: LibraryTrack?
+    private(set) var snapshot = PlaybackSnapshot()
+    private(set) var isLoading = false
+    private(set) var isCommandRunning = false
+    private(set) var errorMessage: String?
+    var canSeek: Bool {
+        !isLoading && !isCommandRunning && snapshot.duration > 0 &&
+        [.playing, .paused, .ended].contains(snapshot.state)
+    }
+
+    @ObservationIgnored private let engine: any AudioEngine
+    @ObservationIgnored private let files: any PlaybackFileProviding
+    @ObservationIgnored private var bookmark: Data?
+    @ObservationIgnored private var operation: Task<Void, Never>?
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var session = UUID()
+    @ObservationIgnored private var commandID = UUID()
+
+    init(engine: any AudioEngine = NativeAudioEngine(), files: any PlaybackFileProviding = PlaybackFileAccess()) {
+        self.engine = engine
+        self.files = files
+    }
+
+    deinit { operation?.cancel(); ticker?.cancel() }
+
+    func play(_ track: LibraryTrack, bookmark: Data) {
+        invalidate()
+        let id = session
+        selectedTrack = track
+        self.bookmark = bookmark
+        snapshot = PlaybackSnapshot()
+        isLoading = true
+        errorMessage = nil
+        operation = Task { [weak self, engine, files] in
+            do {
+                try Task.checkCancellation()
+                _ = await engine.unload()
+                let file = try await files.open(track, bookmark: bookmark)
+                try Task.checkCancellation()
+                _ = try await engine.load(file)
+                try Task.checkCancellation()
+                let result = try await engine.play()
+                guard let self, self.session == id else { return }
+                self.snapshot = result
+                self.isLoading = false
+                self.operation = nil
+                self.startPolling(session: id)
+                AppLog.audio.info("Single-track playback started")
+            } catch {
+                guard let self, self.session == id else { return }
+                self.isLoading = false
+                self.operation = nil
+                if !(error is CancellationError) {
+                    self.snapshot = PlaybackSnapshot(state: .failed)
+                    self.errorMessage = (error as? PlaybackError)?.localizedDescription ?? PlaybackError.cannotPlay.localizedDescription
+                    AppLog.audio.error("Single-track loading or playback failed")
+                }
+            }
+        }
+    }
+
+    func togglePlayback() {
+        guard !isLoading && !isCommandRunning else { return }
+        if [.stopped, .idle, .failed].contains(snapshot.state) {
+            if let selectedTrack, let bookmark { play(selectedTrack, bookmark: bookmark) }
+        } else if snapshot.state == .playing {
+            command(.pause)
+        } else {
+            command(.resume)
+        }
+    }
+
+    func seek(to seconds: TimeInterval) {
+        guard canSeek else { return }
+        command(.seek(seconds))
+    }
+
+    func stop() { stop(clearSelection: false) }
+    func reset() { stop(clearSelection: true) }
+
+    private func invalidate() {
+        operation?.cancel()
+        ticker?.cancel()
+        operation = nil
+        ticker = nil
+        session = UUID()
+        commandID = UUID()
+        isLoading = false
+        isCommandRunning = false
+    }
+
+    private func stop(clearSelection: Bool) {
+        invalidate()
+        let id = session
+        if clearSelection { selectedTrack = nil; bookmark = nil }
+        snapshot = PlaybackSnapshot(state: clearSelection ? .idle : .stopped, duration: clearSelection ? 0 : snapshot.duration)
+        errorMessage = nil
+        isCommandRunning = true
+        operation = Task { [weak self, engine] in
+            guard !Task.isCancelled else { return }
+            let result = clearSelection ? await engine.unload() : await engine.stop()
+            guard let self, self.session == id else { return }
+            self.snapshot = result
+            self.isCommandRunning = false
+            self.operation = nil
+        }
+    }
+
+    private enum Command { case pause, resume, seek(TimeInterval) }
+
+    private func command(_ command: Command) {
+        let id = session
+        commandID = UUID()
+        let commandID = commandID
+        isCommandRunning = true
+        operation = Task { [weak self, engine] in
+            do {
+                try Task.checkCancellation()
+                let result: PlaybackSnapshot
+                switch command {
+                case .pause: result = await engine.pause()
+                case .resume: result = try await engine.play()
+                case .seek(let seconds): result = try await engine.seek(to: seconds)
+                }
+                guard let self, self.session == id, self.commandID == commandID else { return }
+                self.snapshot = result
+                self.isCommandRunning = false
+                self.operation = nil
+                self.errorMessage = nil
+            } catch {
+                guard let self, self.session == id, self.commandID == commandID else { return }
+                self.isCommandRunning = false
+                self.operation = nil
+                self.errorMessage = (error as? PlaybackError)?.localizedDescription ?? PlaybackError.cannotPlay.localizedDescription
+                AppLog.audio.error("Playback control failed")
+            }
+        }
+    }
+
+    private func startPolling(session id: UUID) {
+        ticker?.cancel()
+        ticker = Task { [weak self, engine] in
+            while !Task.isCancelled {
+                guard let commandID = self?.commandID else { return }
+                let result = await engine.snapshot()
+                guard let self, self.session == id else { return }
+                if self.commandID == commandID && !self.isCommandRunning {
+                    self.snapshot = result
+                    if result.state == .failed && self.errorMessage == nil {
+                        self.errorMessage = PlaybackError.cannotDecode.localizedDescription
+                    }
+                }
+                do { try await Task.sleep(for: .milliseconds(200)) }
+                catch { return }
+            }
+        }
+    }
+}

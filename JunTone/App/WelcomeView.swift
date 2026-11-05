@@ -3,77 +3,83 @@ import UniformTypeIdentifiers
 
 struct WelcomeView: View {
     @State private var library = LibraryFolderModel()
+    @State private var playback = PlaybackModel()
     @State private var isChoosingFolder = false
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "music.note")
-                .font(.system(size: 56, weight: .light))
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-
-            Text("钧天")
-                .font(.largeTitle.weight(.medium))
-
-            Text("Your Music. Your Way.")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-
-            Text("你的音乐，由你定义。")
-                .foregroundStyle(.secondary)
-
-            Divider().frame(width: 320).padding(.vertical, 10)
-
-            if let summary = library.summary {
-                Label(summary.name, systemImage: "folder")
-                    .font(.headline)
-                    .lineLimit(2)
-                Text("\(summary.scan.flacCount) 个 FLAC 文件")
-                    .font(.title2.monospacedDigit())
-                if summary.scan.skippedItemCount > 0 {
-                    Text("有 \(summary.scan.skippedItemCount) 个项目无法读取，已跳过。")
-                        .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("钧天 · JunTone").font(.title2.weight(.medium))
+                    if let summary = library.summary {
+                        Text("\(summary.name) · \(summary.scan.flacCount) 个 FLAC 文件")
+                            .foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        Text("你的音乐，由你定义。").foregroundStyle(.secondary)
+                    }
                 }
-            } else if !library.isWorking {
-                Text("添加音乐文件夹，开始整理你的本地音乐。")
-                    .foregroundStyle(.secondary)
-            }
-
-            if library.isWorking {
-                ProgressView("正在读取音乐目录…")
-                Button("取消扫描") { library.cancel() }
-            }
+                Spacer()
+                if library.isWorking {
+                    ProgressView().controlSize(.small)
+                    Button("取消扫描") { library.cancel() }
+                }
+                HStack {
+                    Button(library.summary == nil ? "添加音乐文件夹" : "更换音乐文件夹", systemImage: "folder.badge.plus") {
+                        isChoosingFolder = true
+                    }
+                    if library.summary != nil || library.errorMessage != nil {
+                        Button("重新扫描", systemImage: "arrow.clockwise") { library.restore() }
+                    }
+                }.disabled(library.isWorking)
+            }.padding(20)
 
             if let error = library.errorMessage {
-                Text(error)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .accessibilityLabel("错误：\(error)")
+                Text(error).foregroundStyle(.red).padding(.horizontal, 20)
             }
             if let status = library.statusMessage {
                 Text(status).foregroundStyle(.secondary)
             }
-
-            HStack {
-                Button(library.summary == nil ? "添加音乐文件夹" : "更换音乐文件夹", systemImage: "folder.badge.plus") {
-                    isChoosingFolder = true
-                }
-                .buttonStyle(.borderedProminent)
-                if library.summary != nil || library.errorMessage != nil {
-                    Button("重新扫描", systemImage: "arrow.clockwise") { library.restore() }
-                }
+            if let skipped = library.summary?.scan.skippedItemCount, skipped > 0 {
+                Text("有 \(skipped) 个项目无法读取，已跳过。 ")
+                    .foregroundStyle(.secondary)
             }
-            .disabled(library.isWorking)
+            Divider()
+            if let summary = library.summary, !summary.scan.tracks.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(summary.scan.tracks) { track in
+                            Button {
+                                if let bookmark = summary.bookmarkData { playback.play(track, bookmark: bookmark) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: playback.selectedTrack == track ? "speaker.wave.2" : "music.note")
+                                        .frame(width: 22)
+                                    Text(track.title).lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(12)
+                                .contentShape(Rectangle())
+                                .background(playback.selectedTrack == track ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(library.isWorking || summary.bookmarkData == nil)
+                        }
+                    }.padding(12)
+                }
+            } else {
+                ContentUnavailableView(
+                    library.summary == nil ? "添加音乐文件夹" : "没有找到 FLAC 文件",
+                    systemImage: "music.note",
+                    description: Text("选择本地音乐目录后，点击曲目开始播放。")
+                )
+            }
+            Divider()
+            PlaybackControls(model: playback)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .frame(minWidth: 640, minHeight: 420)
-        .padding(32)
+        .frame(minWidth: 760, minHeight: 520)
         .task { library.restoreIfNeeded() }
-        .fileImporter(
-            isPresented: $isChoosingFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
-        ) { result in
+        .onChange(of: library.summary) { playback.reset() }
+        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
                 if let url = urls.first { library.select(url) }
@@ -84,6 +90,4 @@ struct WelcomeView: View {
     }
 }
 
-#Preview {
-    WelcomeView()
-}
+#Preview { WelcomeView() }
