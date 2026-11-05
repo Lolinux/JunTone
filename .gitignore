@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcresult
+*.log
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+TestMusic/
+LocalMusic/

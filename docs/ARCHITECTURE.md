@@ -1,0 +1,57 @@
+# JunTone 架构方案
+
+状态：初始化架构基线；下述业务模块尚未实现。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+
+## 当前工程
+
+单个 Xcode macOS App Target，Swift 6 语言模式，SwiftUI 主窗口，OSLog 日志。仅 arm64、最低 macOS 26.0；不依赖第三方包，不需要工程生成工具。音频和数据库探针位于 `Research/`，不属于应用 Target。
+
+## 技术选择
+
+- **界面：SwiftUI，必要处补 AppKit。** SwiftUI 负责状态到界面的呈现；复杂分栏尺寸回报、原生表格交互或拖放如果难以稳定实现，再做小范围 AppKit 适配。
+- **音频：优先 Apple 原生 AVFAudio / AVFoundation。** 探针已验证 `AVAudioPlayer` 播放首批样本、`AVAudioFile` 解码、`AVURLAsset` 读取时长。后续先由 `NativeAudioEngine` 适配；实际稳定性与元数据能力仍须真实曲库验证。Core Audio 不直接进入首期业务代码。
+- **存储：系统 SQLite。** 未来通过仓储接口串行访问、显式事务和迁移。SwiftData 为对比项，本期不混用两种曲库数据库。
+- **偏好：UserDefaults。** 用于简单界面偏好和版本化布局值；它不是第二套曲库数据库。不把整份曲库或图片塞入偏好。
+- **测试：XCTest 或 Swift Testing。** 新增业务逻辑时建立测试 Target；本次用可失败退出的独立 API 探针和实际构建验证，无假业务测试。
+
+## 逻辑边界
+
+| 模块 | 职责 | 依赖规则 |
+|---|---|---|
+| App / UI | 生命周期、界面状态、用户操作 | 使用用例/接口，不直接查数据库或持有解码对象 |
+| AudioEngine | 播放状态、时钟、暂停/停止、跳转、音量、结束与错误事件 | 用协议隐藏 AVAudioPlayer，允许将来替换 libmpv |
+| MusicLibrary | 目录授权、递归/增量扫描、文件识别、元数据、封面与搜索 | 后台扫描，调用授权、元数据与仓储服务 |
+| Playlist | 队列、当前项、上一首/下一首、自然结束策略 | 操作 Track ID 和 AudioEngine，不依赖 View |
+| Lyrics | LRC 解析、排序、按时间定位 | 纯逻辑不依赖 SwiftUI，不负责音频时钟 |
+| Layout | 面板定义、可见性、宽度、恢复与保存 | 版本化配置，先做有限分栏，不做通用布局树 |
+| Persistence | SQLite 访问、索引、授权书签、迁移、偏好 | 串行执行数据库写入，接口不暴露 C 指针给 UI |
+| PluginAPI（未来） | 第三方功能、面板、元数据、DSP、脚本 | MVP 不定义动态加载 ABI，不加载第三方代码 |
+
+这些是逻辑模块，不要求分别建 Package，也不预建空 Manager。
+
+## 后续数据与执行流程
+
+1. 用户选目录 → 获取 security-scoped URL → 保存持久化书签。
+2. 后台递归枚举 → 识别并提取元数据 → 分批事务写入 SQLite → 发布可观察的扫描进度与列表更新。
+3. 选择 Track ID → Playlist 建立当前项 → 获取授权文件 URL → AudioEngine 播放 → 发布状态与时钟。
+4. Lyrics 使用播放时间定位歌词；UI 高亮和滚动，不自行建立独立音频时钟。
+5. 播放结束 → Playlist 决定下一项；跳转/停止/替换曲目时防止旧回调触发切歌。
+
+UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。取消扫描必须阻止过期任务写回 UI。后续通过批次和稳定 ID 处理重复导入、目录重叠及文件变更，具体规则随曲库实现确认。
+
+## 持久化规划
+
+建议实体：LibraryRoot（授权书签、扫描状态）、Track（稳定 ID、所属根目录、相对路径、文件标识、标签、时长、大小/修改时间）、Playlist 与 PlaylistItem。具体 schema 与迁移号在实现时落地。
+
+- 授权书签作为不透明数据保存；打开时处理过期和失权，成对调用 `startAccessingSecurityScopedResource` / `stopAccessingSecurityScopedResource`。
+- 曲库不复制用户音乐；封面缓存存文件，数据库保存引用，失效规则随文件修改时间更新。
+- 不将临时绝对路径作为唯一业务身份。文件移动、重命名与重叠目录的去重需单独验证。
+- 数据库和缓存使用应用沙盒目录，不写回音乐目录。
+
+## 沙盒、构建与发布
+
+工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。当前没有文件选择器，权限声明并不等于授权流程已验证。CLI 音频探针也不处于应用沙盒内。
+
+本机使用 ad-hoc 签名运行；构建日志明确提示此模式未启用 hardened runtime。工程保留 hardened runtime 设置用于未来正式签名，但不声称本机包具有正式分发保护。Developer ID、公证、下载隔离、其他机器安装与 App Store 尚未验证。
+
+后续若引入 libmpv，需要独立验证 arm64 构建、动态库传递依赖、rpath、签名和具体产物许可；用户不能被要求靠本机 Homebrew 才能运行已分发应用。

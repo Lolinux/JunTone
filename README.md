@@ -1,0 +1,84 @@
+# 钧天 · JunTone
+
+Your Music. Your Way. / 你的音乐，由你定义。
+
+JunTone 是面向 macOS 的本地音乐播放器与可定制音乐工作台。初期供开发者自用，采用独立应用形态，借鉴 foobar2000 的模块化理念，优先使用成熟技术和 macOS 原生体验。
+
+## 当前状态
+
+**项目初始化阶段，版本 0.0.1；不是已完成的播放器。**
+
+- 已有：可编译启动的 SwiftUI 主窗口、统一日志入口、沙盒权限声明、构建脚本与项目文档。
+- 独立预研：原生音频 API 的解码/播放状态探针、系统 SQLite 的持久化探针。
+- 尚未实现：曲库导入、实际应用中的播放、搜索、封面、队列、LRC、可定制面板和布局保存。
+- 应用运行依赖：Apple 系统框架，无第三方依赖。预研 SDK、媒体和构建产物均不提交。
+
+## 平台与环境
+
+- 目标：macOS 26、27，Apple Silicon（M 系列 / arm64）；最低部署版本 26.0。
+- 已验证环境：macOS 27.2、Xcode 27.1（macOS SDK 27.0）、Swift 6.4。
+- macOS 26 的实际运行尚未验证；不能由 deployment target 推导兼容性验收通过。
+- 使用完整 Xcode。Homebrew 可用但构建不需要 Homebrew 包或 XcodeGen。
+- Python 3 仅用于预研脚本生成音频；不属于应用运行依赖。
+
+## 构建和运行
+
+在仓库根目录执行：
+
+```bash
+./Scripts/build.sh
+./Scripts/run.sh
+```
+
+Debug 应用位于 `.build/Build/Products/Debug/JunTone.app`。也可在 Xcode 中打开 `JunTone.xcodeproj`，选择共享的 `JunTone` Scheme 并运行。
+
+```bash
+./Scripts/build.sh Release
+```
+
+使用本机 ad-hoc 签名（Sign to Run Locally），不需要 Apple Developer 团队。不承诺其他 Mac 可直接安装；没有 Developer ID 签名、公证、App Store 或自动发布配置。Bundle ID 暂定 `com.juntone.app`，正式发布前检查冲突。
+
+## 运行技术探针
+
+```bash
+./Scripts/research.sh
+# 可选：额外验证自己拥有的本地 MP3；不自动下载音乐
+./Scripts/research.sh '/path/to/local sample.mp3'
+```
+
+脚本生成短音频文件，验证 PCM WAV、FLAC、AAC/ALAC M4A 的时长、解码、播放时钟、暂停、跳转、继续和文件末尾停止；最后验证 SQLite 事务、唯一约束、中文检索及关闭后重读。不提供 MP3 时会明确跳过 MP3。
+
+探针将自身播放器音量设为 0，不更改系统音量。它执行真实音频 API，但没有听音验收，也没有验证完整音频内容、应用内队列或自动切歌。所有生成文件位于忽略的 `.build/research/`。
+
+## 项目组织
+
+```text
+JunTone.xcodeproj/       Xcode 工程和共享 Scheme
+JunTone/
+  App/                  应用入口和最小主窗口
+  Shared/               日志入口
+  Resources/            沙盒 entitlements
+Research/               独立技术探针，不编入应用
+Scripts/                构建、启动、预研脚本
+docs/                   产品、架构、预研、验收和路线图
+```
+
+Audio、Library、Playlist、Lyrics、Layout、Persistence 是后续逻辑边界；当前没有为了目录树创建空模块。业务功能开始时再建立对应代码与测试目标。
+
+## 文档
+
+- [原始启动说明及已确认决定](JunTone-Codex-Initialization.md)
+- [产品需求](docs/PRD.md)
+- [技术架构](docs/ARCHITECTURE.md)
+- [技术预研](docs/RESEARCH.md)
+- [决策记录](docs/DECISIONS.md)
+- [MVP 验收标准](docs/MVP_ACCEPTANCE.md)
+- [路线图](docs/ROADMAP.md)
+- [实际验证记录与待办](docs/VALIDATION.md)
+- [开发规则](AGENTS.md)
+
+## 源码管理
+
+仓库：`git@github.com:Lolinux/JunTone.git`（[GitHub](https://github.com/Lolinux/JunTone)）。初期自用、GitHub 托管源码，不要求自动构建和发布。
+
+项目开源许可证尚未选择，不擅自默认 MIT / GPL。仓库可访问性与开源授权是两个不同问题。后续引入第三方代码时分别记录来源、版本和许可证。

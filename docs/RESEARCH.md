@@ -1,0 +1,134 @@
+# JunTone 技术预研
+
+研究日期：2026-11-05。目标是为独立、自用、macOS 26/27、arm64 的 v0.1 选择起点，不实现完整播放器。
+
+## 结论与证据等级
+
+推荐并采用 **SwiftUI + Apple 原生音频 API + 系统 SQLite** 建立最小工程。复杂原生交互按需使用 AppKit；libmpv 保留为后续音频实现备选。
+
+原因：已运行的原生探针覆盖首批格式样本与基本播放状态；当前不要求 DSD、DSP、Bit-perfect 或专业输出控制，暂时没有引入外部解码库的证据。SQLite 可显式控制索引、事务与查询，并已通过最小持久化实验。
+
+本文严格区分官方文档确认、SDK 源码检查、编译结果和运行结果。小样本结果不代表格式全覆盖、100 首曲库验收、听音通过或应用功能完成。
+
+## 三条路线对比
+
+以下复杂度和自由度是基于产品需求与所查接口的工程判断，不是性能测量。
+
+| 项目 | foobar2000 Mac 组件 | SwiftUI + libmpv 独立应用 | SwiftUI + 原生音频独立应用 |
+|---|---|---|---|
+| 产品形态 | 安装在 foobar2000 宿主中 | 独立 JunTone 应用 | 独立 JunTone 应用 |
+| 可复用能力 | 宿主播放、曲库和开放服务，范围取决于接口 | 嵌入媒体解码/播放能力 | 系统播放、解码与元数据 API |
+| 开发语言 | SDK 为 C++，Mac 示例含 Objective-C / Objective-C++ | Swift UI + C API 适配 | Swift + Apple API |
+| UI 控制 | SDK 有 Mac UI 元素接口；整体主窗口替换未验证 | 主窗口/布局由自己控制 | 主窗口/布局由自己控制 |
+| 自建工作 | 依扩展目标而定，仍需理解宿主生命周期 | 曲库、队列、歌词、布局和适配层 | 曲库、队列、歌词、布局和适配层 |
+| 开发复杂度 | 单项扩展可能更省事；跨语言与宿主约束 | 原生库构建、事件桥接和打包增加工作 | 首期系统 API 接入较少，特殊格式扩展需另评估 |
+| 许可关注点 | SDK 与宿主许可证分别核实 | 具体 mpv/FFmpeg 构建选项与传递依赖 | 无第三方媒体库；仍遵循 Apple 平台条款 |
+| 分发关注点 | 依赖宿主版本、组件安装/签名机制 | dylib、rpath、传递依赖、签名、公证 | 本地签名较直接；对外签名/公证仍待验证 |
+| 本次证据 | 官方包/源码检查，示例构建未完成 | 官方文档/许可检查；本机无库，未编译运行 | 本机 7 个音频样本与 SQLite 探针实际运行通过 |
+| 当前决定 | 用户已排除作为产品路线 | 保留备选，不引入应用 | 采用，后续继续真实曲库验证 |
+
+## foobar2000 官方 Mac SDK
+
+### 已确认
+
+- [官方下载页](https://www.foobar2000.org/SDK) 列出 2026-10-01 SDK，说明包含 Xcode 13–26 工程；[官方 Mac 页面](https://www.foobar2000.org/mac) 提供 Mac 组件入口。
+- 已实际下载官方 `SDK-2026-10-01.7z` 并解压到忽略的 `.build/research/sdk/`，没有将 SDK 源码复制进应用或提交 Git。
+- 包内存在 `foobar2000/foo_sample/foo_sample.xcodeproj`、共享 Scheme、`Mac/fooSampleDSPView.mm`、Mac 偏好设置示例及多个 SDK/组件客户端工程。
+- `foobar2000/SDK/ui_element_mac.h` 声明 `ui_element_mac`，可实例化封装的 `NSViewController`；`fooSampleDSPView.mm` 展示 DSP 参数界面。这支持“有 Mac 扩展接口和示例”，不代表 Windows 组件可直接移植。
+- `sdk-license.txt` 包含允许源码/二进制再分发的条件、通知保留、不得借作者名背书和免责声明；pfc/libPPUI 另有许可。SDK 许可不能替代宿主程序许可，也不能据此假设可直接重新包装 foobar2000 为独立产品。
+
+### 实际构建结果
+
+```bash
+xcodebuild \
+  -project .build/research/sdk/foobar2000/foo_sample/foo_sample.xcodeproj \
+  -scheme foo_sample -configuration Debug \
+  -derivedDataPath .build/research/foobar-build \
+  -destination 'generic/platform=macOS' \
+  ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+```
+
+首次退出 65：示例的最低部署版本 11.0 低于当前 Xcode 支持范围 12.0–27.0.x。
+
+添加 `MACOSX_DEPLOYMENT_TARGET=26.0` 后重试：源码编译进入链接阶段，但退出 65，`ld: library 'foobar2000_component_client' not found`。本次仅直接构建示例工程，尚未建立包含其 SDK 静态库依赖的完整构建工作区；此失败不能解释为 Mac SDK 不支持 arm64 或不可用。
+
+原始日志：`.build/research/foobar-build.log`、`.build/research/foobar-build-macos26.log`。
+
+### 未验证
+
+完整依赖构建、组件在宿主内安装/加载、签名与调试、歌词/解码/DSP/UI 各接口完整范围、主窗口与布局改造上限、宿主版本兼容成本。产品形态已确定为独立应用，本次不继续投入宿主集成。
+
+## libmpv
+
+- [官方手册](https://mpv.io/manual/stable/) 说明可通过 libmpv 嵌入其他程序；[官方 C 客户端头文件](https://github.com/mpv-player/mpv/blob/master/include/mpv/client.h) 是后续检查命令、属性与事件 API 的入口。
+- 可规划通过 C API 加载本地文件、观察播放属性和消费事件，用音频输出、关闭视频的配置适配播放器；**本机尚未链接或运行这些调用**。
+- 本机未安装 mpv、libmpv、FFmpeg；`pkg-config --exists mpv` 退出 1。本次没有安装系统包，也没有引入 Swift 封装包。
+- [官方 Copyright](https://github.com/mpv-player/mpv/blob/master/Copyright) 说明默认整体为 GPLv2+，排除 GPL-only 文件可构建 LGPL 模式，且链接库（如 FFmpeg）的构建许可仍影响最终产物。因此不能仅凭“动态链接”或一个构建开关断言所有许可问题已经解决。
+
+待验证：Swift/C 互操作、事件线程与 MainActor 隔离、音频专用初始化、文件路径、状态/错误/自然结束、设备选择、采样率策略、arm64 可重现构建、dylib 传递依赖与 rpath、签名/公证及具体产物许可。
+
+结论：具备后续扩展价值；本期需求与原生探针尚未暴露必须引入它的问题。
+
+## 原生音频：实际探针
+
+使用 [AVAudioPlayer](https://developer.apple.com/documentation/avfaudio/avaudioplayer) 控制文件播放，[AVAudioFile](https://developer.apple.com/documentation/avfaudio/avaudiofile) 解码 PCM，[AVURLAsset](https://developer.apple.com/documentation/avfoundation/avurlasset) 异步读取时长与元数据集合。示例代码为仓库自身的 `Research/AudioProbe.swift`。
+
+```bash
+./Scripts/research.sh .build/research/sample.mp3
+```
+
+实测系统：macOS 27.2 / arm64，Swift 6 语言模式编译，探针最低目标 macOS 26.0。
+
+| 样本 | 时长 | 结果 |
+|---|---|---|
+| PCM16 WAV，44.1 kHz、双声道，含中文/空格/&路径 | 3.000 秒 | 通过 |
+| PCM24 WAV，同上 | 3.000 秒 | 通过 |
+| FLAC16，44.1 kHz、双声道 | 3.000 秒 | 通过 |
+| FLAC24，同上；afinfo 确认 24-bit source | 3.000 秒 | 通过 |
+| AAC M4A，256 kbps 编码请求 | 3.000 秒 | 通过 |
+| ALAC M4A，来自 PCM24 | 3.000 秒 | 通过 |
+| FFmpeg 样本库 ascii.mp3 | 15.830 秒 | 通过；未分类为完整 CBR/VBR 覆盖 |
+| 文本伪装的 invalid.m4a | 不适用 | AVAudioPlayer 抛出可捕获错误，探针继续完成 |
+
+“通过”具体指：资产时长有效、解码首个 4096 帧缓冲区、播放时钟前进、暂停后时钟稳定、跳转中点并继续、跳至尾部后停止。调用了真实音频 API，播放器自身音量为 0，不改变系统音量。
+
+尚未验证：可听输出质量、整个文件连续播放、完成代理回调、音量听感、后台/休眠/设备变化、无缝播放、长文件资源占用、完整标签和封面、损坏文件多样性、扫描与沙盒授权、macOS 26 运行。样本 commonMetadata 均为 0，不能宣称标题/艺术家/封面能力已验证。
+
+WAV 由脚本生成 440 Hz 短音频，其余生成样本由系统 `afconvert` 转码。MP3 来自 [FFmpeg 官方测试样本目录](https://samples.ffmpeg.org/A-codecs/MP3/ascii.mp3)，仅保存在本地忽略目录，不作为产品素材、也不随仓库再分发。默认脚本不联网下载音频，可传入开发者自己的 MP3 复现。
+
+原始输出：`.build/research/probes.log`。
+
+## 存储：SQLite 与 SwiftData
+
+| 候选 | 好处 | 本期成本与限制 | 证据 |
+|---|---|---|---|
+| 系统 SQLite | 显式事务/约束/查询；索引与增量更新可控；无额外运行库 | 需要参数绑定、迁移与并发隔离封装 | `import SQLite3` 编译并实际运行 |
+| SwiftData | Apple 声明式模型持久化、与 SwiftUI 集成、无第三方包 | 需要学习模型上下文/查询/迁移；本项目没有证明其性能不足 | 官方资料检查，未编写运行探针 |
+
+参考：[SwiftData 官方说明](https://developer.apple.com/documentation/swiftdata)、[SQLite 官方文档](https://www.sqlite.org/docs.html)、[SQLite FTS5](https://www.sqlite.org/fts5.html)。FTS5 仅作为可能的后续搜索工具，本次未实现，也不假设其默认分词足够支持中文需求。
+
+`Research/StorageProbe.swift` 在系统 SQLite **3.54.0** 上通过：建表、显式事务、唯一约束拒绝重复路径、中文 LIKE 查询、关闭连接后重新打开读取。这里使用的是系统链接库，不是 Homebrew 的 SQLite 3.51.2。
+
+选择系统 SQLite 作为后续曲库主存储；偏好和简单布局使用 UserDefaults。不引入 ORM 或同时维护两套曲库持久化。
+
+## UI、文件权限与打包预研边界
+
+- SwiftUI 主窗口已编译、启动，并通过辅助功能树和截图确认显示“钧天 / Your Music. Your Way. / 你的音乐，由你定义”。
+- Debug/Release 均实际构建通过；`lipo` 确认 arm64，`vtool` 确认 minOS 26.0 / SDK 27.0。
+- ad-hoc 签名校验通过，签名含 App Sandbox、用户选择文件只读、app-scoped bookmarks。Debug 另有开发调试权限；本机签名不等于 Developer ID/公证。
+- 未来目录授权应遵循 [security-scoped resource](https://developer.apple.com/documentation/foundation/url/startaccessingsecurityscopedresource()) 与书签机制。当前未实现文件选择或授权恢复，不能把 CLI 探针当作沙盒验证。
+- 多区域布局、面板调整/持久化、拖放、菜单/快捷键、媒体控制、浅色/深色目前只完成方向评估，未运行对应交互探针，不列为已支持。
+
+## 依赖与打包风险
+
+当前应用仅依赖 Apple 系统框架，无下载 SDK 代码或 libmpv。第三方许可风险集中在未来引入外部库时的具体产物核查；JunTone 自身许可证尚未选择。
+
+初期本机自用仅使用 ad-hoc 签名，不要求开发者付费账号。构建日志说明 ad-hoc 模式禁用 hardened runtime。对外安装、正式签名、公证、系统升级兼容和其他 Mac 安装均未验证。
+
+## 后续验证优先级
+
+1. 沙盒目录选择、书签、重启授权、过期/失权处理。
+2. 原生音频适配器的自然结束/错误事件、单曲真实听音与长文件。
+3. 带标签/封面的真实样本和至少 100 首曲库；MP3 CBR/VBR、更多采样率与损坏样本。
+4. macOS 26 实机运行与 UI 交互、布局恢复。
+5. 若原生引擎出现明确功能缺口，再做 libmpv arm64 链接/运行/打包实验。
