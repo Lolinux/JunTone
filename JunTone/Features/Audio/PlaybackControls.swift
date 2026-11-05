@@ -2,14 +2,24 @@ import SwiftUI
 
 struct PlaybackControls: View {
     let model: PlaybackModel
+    var metadata = TrackMetadata()
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.selectedTrack?.title ?? "选择一首歌曲开始播放")
-                .font(.headline)
-                .lineLimit(2)
+            HStack(spacing: 16) {
+                AlbumArtwork(data: model.selectedTrack == nil ? nil : metadata.artwork, size: 72)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(model.selectedTrack.map { metadata.displayTitle(for: $0) } ?? "选择一首歌曲开始播放")
+                        .font(.headline).lineLimit(2)
+                    if model.selectedTrack != nil {
+                        Text("艺术家：\(metadata.displayArtist)").foregroundStyle(.secondary).lineLimit(1)
+                        Text("专辑：\(metadata.displayAlbum)").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+            }
             HStack {
                 Text(model.isLoading ? "正在加载…" : model.snapshot.state.rawValue)
                     .foregroundStyle(.secondary)

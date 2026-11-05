@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct WelcomeView: View {
     @State private var library = LibraryFolderModel()
     @State private var playback = PlaybackModel()
+    @State private var metadata = TrackMetadataModel()
     @State private var isChoosingFolder = false
 
     var body: some View {
@@ -39,6 +40,13 @@ struct WelcomeView: View {
             if let status = library.statusMessage {
                 Text(status).foregroundStyle(.secondary)
             }
+            if metadata.isLoading {
+                Text("正在读取歌曲信息…").font(.caption).foregroundStyle(.secondary)
+            }
+            if metadata.warningCount > 0 {
+                Text("部分歌曲信息未能完整读取，已显示可用信息。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let skipped = library.summary?.scan.skippedItemCount, skipped > 0 {
                 Text("有 \(skipped) 个项目无法读取，已跳过。 ")
                     .foregroundStyle(.secondary)
@@ -48,20 +56,27 @@ struct WelcomeView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(summary.scan.tracks) { track in
+                            let information = metadata.value(for: track)
                             Button {
                                 if let bookmark = summary.bookmarkData { playback.play(track, bookmark: bookmark) }
                             } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: playback.selectedTrack == track ? "speaker.wave.2" : "music.note")
-                                        .frame(width: 22)
-                                    Text(track.title).lineLimit(1)
+                                    AlbumArtwork(data: information.artwork, size: 40)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(information.displayTitle(for: track)).lineLimit(1)
+                                        Text(information.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
                                     Spacer()
+                                    Text(information.displayAlbum).foregroundStyle(.secondary).lineLimit(1)
+                                        .frame(width: 160, alignment: .leading)
                                 }
                                 .padding(12)
                                 .contentShape(Rectangle())
                                 .background(playback.selectedTrack == track ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("\(information.displayTitle(for: track))，艺术家：\(information.displayArtist)，专辑：\(information.displayAlbum)")
+                            .accessibilityValue(information.artwork == nil ? "暂无封面" : "封面已载入")
                             .disabled(library.isWorking || summary.bookmarkData == nil)
                         }
                     }.padding(12)
@@ -74,11 +89,15 @@ struct WelcomeView: View {
                 )
             }
             Divider()
-            PlaybackControls(model: playback)
+            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata())
         }
         .frame(minWidth: 760, minHeight: 520)
         .task { library.restoreIfNeeded() }
-        .onChange(of: library.summary) { playback.reset() }
+        .onChange(of: library.summary) {
+            playback.reset()
+            if library.summary == nil { metadata.load(nil) }
+        }
+        .onChange(of: library.revision) { metadata.load(library.summary) }
         .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):

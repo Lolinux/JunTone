@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.3 已实现目录授权/恢复、内存 FLAC 列表和单曲播放；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.4 已实现目录授权/恢复、内存 FLAC 列表、单曲播放和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -24,6 +24,16 @@
 - 引擎将当前 `ScopedAudioFile` 保留到停止、替换或清空；暂停/自然结束保留当前文件以便继续/重播。完成/解码错误代理经异步事件转回 actor，通过 session ID 忽略过期事件；跳转也更新事件 session。
 - `PlaybackModel` 在 MainActor 管理加载、命令和 200ms 时钟同步。请求标识隔离旧加载结果；命令标识防止旧时钟快照覆盖跳转/暂停。加载中停止会取消加载，不允许旧结果触发播放。
 - `PlaybackControls` 仅绑定状态和发出命令，拖动时暂存滑块位置，松手提交跳转。停止回零；暂停跳转不自动播放；播完停留在总时长且不自动切歌。
+
+## 已实现的标签与封面链路
+
+- `TrackMetadataModel` 在目录扫描完成后后台逐首补齐数据，列表无需等待元数据加载完毕即可播放。扫描 revision 使相同目录的重新扫描也触发刷新；目录变化/清空时取消旧任务，以请求 ID 防止旧结果覆盖新目录同路径曲目。
+- `TrackMetadataService` 复用带目录边界检查的文件访问服务，每次读取或缓存命中均重新取得访问权并确认文件属性，跨异步读取持有 scoped file，到结束/失败后释放。元数据任务不依赖 AudioEngine，不改变播放状态。
+- `NativeTrackMetadataReader` actor 调用 `AVURLAsset.load(.metadata)`，按 commonKey 或标准 Vorbis 字段提取标题、艺术家、专辑与图片。空白字符串按缺失处理；单个字段或封面异常保留其余可用信息并记录不含路径的警告。
+- `ArtworkThumbnail` 在后台用 ImageIO 校验/缩小并编码为 PNG，最长边 256 像素。输入上限 16 MiB，宽高各不超过 32768、像素总数不超过 1 亿；无效/超限图片回退占位图。
+- 缓存键包含书签、相对路径、大小和修改时间；读取期间文件属性改变不缓存该结果。LRU 最多 128 项、结果数据预算 16 MiB；这不是整个 UI 目录数据的内存上限。未建立磁盘封面缓存或数据库元数据表。
+- `TrackMetadata` 是 Sendable 值模型，保存文本和已处理 PNG Data，不将 AVMetadataItem/CGImage 跨 actor 传递给 UI。`AlbumArtwork` 仅在数据改变时创建 NSImage；列表和当前播放区共享相同曲目值，播放时钟刷新不会重复解析图片。
+- 当前目录的文本与缩略图在内存字典中随曲目数量增长；大曲库需后续测量和按需加载/数据库索引设计，不据 13 首实测承诺规模性能。
 
 ## 技术选择
 
@@ -69,7 +79,7 @@ UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。�
 
 ## 沙盒、构建与发布
 
-工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。0.0.2 已验证目录访问链路；0.0.3 已在真实沙盒应用中验证 13 首 FLAC 启动播放和单曲控制。CLI 探针不替代应用内验证。
+工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。0.0.2 已验证目录访问链路；0.0.3/0.0.4 已验证真实 FLAC 播放及标签/封面读取。CLI 探针不替代应用内验证。
 
 本机使用 ad-hoc 签名运行；构建日志明确提示此模式未启用 hardened runtime。工程保留 hardened runtime 设置用于未来正式签名，但不声称本机包具有正式分发保护。Developer ID、公证、下载隔离、其他机器安装与 App Store 尚未验证。
 

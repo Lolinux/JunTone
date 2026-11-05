@@ -150,3 +150,11 @@ AVAudioPlayer 已通过 NativeAudioEngine actor 接入真实沙盒应用；授�
 原生音频集成测试实际验证了自然结束代理事件与重播，区别于初始化阶段仅检查 EOF 停止状态。应用内的 13 首真实 FLAC 均启动成功，代表样本完成暂停、暂停跳转/继续、播放中尾部跳转、自然结束、停止和重播验证。详细步骤及限制见 [VALIDATION.md](VALIDATION.md) 的 0.0.3 节。
 
 原生路线当前已满足所授权的单曲控制范围；没有新增第三方音频依赖。真实曲库长时间稳定性、元数据索引、更多格式与专业输出能力仍需后续验证。
+
+## 后续实测补充：0.0.4 元数据与封面显示（2026-11-05）
+
+已将 [AVAsset.metadata](https://developer.apple.com/documentation/avfoundation/avasset/metadata) 的 FLAC Vorbis 元数据读取接入应用，并用 [ImageIO 缩略图接口](https://developer.apple.com/documentation/imageio/cgimagesourcecreatethumbnailatindex(_:_:_:)) 处理内嵌封面，最长边为 256 像素。标题/艺术家/专辑及封面在列表和当前播放区共同显示；原生沙盒 GUI 已确认 13/13 真实 FLAC 的信息与封面可用。
+
+自动化夹具使用系统 AVAudioFile 写出有效 FLAC，再按 [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html) 的元数据块规则添加测试标签/图片，没有复制规范中的代码或音频示例。实测证明 commonMetadata 为空的夹具仍能通过原始集合读取完整字段；缺失标签和损坏封面不妨碍音频播放。
+
+采用按授权、路径、文件大小和修改时间区分的内存 LRU 缓存，不落磁盘；命中、失效、目录隔离与预算淘汰有自动化结果。39 项全量测试及真实 GUI 操作的证据边界见 [VALIDATION.md](VALIDATION.md) 的 0.0.4 节。没有新增第三方标签或图片依赖。

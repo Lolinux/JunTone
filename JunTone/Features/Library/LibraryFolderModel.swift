@@ -8,6 +8,7 @@ final class LibraryFolderModel {
     private(set) var isWorking = false
     private(set) var errorMessage: String?
     private(set) var statusMessage: String?
+    private(set) var revision = 0
 
     @ObservationIgnored private let service: any LibraryFolderServing
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -70,6 +71,7 @@ final class LibraryFolderModel {
                 try Task.checkCancellation()
                 guard let self, self.requestID == id else { return }
                 self.summary = result
+                self.revision &+= 1
                 self.isWorking = false
                 self.task = nil
                 AppLog.library.info("Folder access and enumeration completed")

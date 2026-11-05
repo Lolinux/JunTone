@@ -1,0 +1,108 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+struct TrackMetadata: Equatable, Sendable {
+    let title: String?
+    let artist: String?
+    let album: String?
+    let artwork: Data?
+    let hasReadWarning: Bool
+
+    init(title: String? = nil, artist: String? = nil, album: String? = nil, artwork: Data? = nil, hasReadWarning: Bool = false) {
+        self.title = Self.cleaned(title)
+        self.artist = Self.cleaned(artist)
+        self.album = Self.cleaned(album)
+        self.artwork = artwork
+        self.hasReadWarning = hasReadWarning
+    }
+
+    func displayTitle(for track: LibraryTrack) -> String { title ?? track.title }
+    var displayArtist: String { artist ?? "未知艺术家" }
+    var displayAlbum: String { album ?? "未知专辑" }
+    var byteCost: Int { (title?.utf8.count ?? 0) + (artist?.utf8.count ?? 0) + (album?.utf8.count ?? 0) + (artwork?.count ?? 0) + 1 }
+
+    private static func cleaned(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+}
+
+protocol TrackMetadataReading: Sendable {
+    func read(_ file: ScopedAudioFile) async throws -> TrackMetadata
+}
+
+actor NativeTrackMetadataReader: TrackMetadataReading {
+    func read(_ file: ScopedAudioFile) async throws -> TrackMetadata {
+        defer { withExtendedLifetime(file) {} }
+        try Task.checkCancellation()
+        // FLAC exposes Vorbis comments here even when commonMetadata is empty.
+        let asset = AVURLAsset(url: file.url)
+        let items = try await asset.load(.metadata)
+        var title: String?
+        var artist: String?
+        var album: String?
+        var artwork: Data?
+        var warning = false
+        for item in items {
+            try Task.checkCancellation()
+            let field: String?
+            switch item.commonKey {
+            case .commonKeyTitle: field = "TITLE"
+            case .commonKeyArtist: field = "ARTIST"
+            case .commonKeyAlbumName: field = "ALBUM"
+            case .commonKeyArtwork: field = "ARTWORK"
+            default: field = (item.key as? String)?.uppercased()
+            }
+            do {
+                switch field {
+                case "TITLE", "ARTIST", "ALBUM":
+                    guard let raw = try await item.load(.stringValue) else { continue }
+                    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !value.isEmpty else { continue }
+                    if field == "TITLE" && title == nil { title = value }
+                    if field == "ARTIST" && artist == nil { artist = value }
+                    if field == "ALBUM" && album == nil { album = value }
+                case "ARTWORK", "METADATA_BLOCK_PICTURE":
+                    guard artwork == nil else { continue }
+                    if let data = try await item.load(.dataValue) {
+                        artwork = ArtworkThumbnail.make(from: data)
+                        if artwork == nil { warning = true }
+                    }
+                default: break
+                }
+            } catch {
+                if error is CancellationError { throw error }
+                warning = true
+            }
+        }
+        try Task.checkCancellation()
+        if warning { AppLog.metadata.warning("Some embedded metadata could not be read") }
+        return TrackMetadata(title: title, artist: artist, album: album, artwork: artwork, hasReadWarning: warning)
+    }
+}
+
+enum ArtworkThumbnail {
+    static let maximumPixelSize = 256
+    static func make(from data: Data) -> Data? {
+        guard !data.isEmpty, data.count <= 16 * 1024 * 1024,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 32_768, height <= 32_768,
+              Int64(width) * Int64(height) <= 100_000_000,
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+}
