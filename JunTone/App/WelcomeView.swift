@@ -2,10 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct WelcomeView: View {
-    @State private var library = LibraryFolderModel()
+    @State private var library: LibraryFolderModel
     @State private var playback = PlaybackModel()
-    @State private var metadata = TrackMetadataModel()
+    @State private var metadata: TrackMetadataModel
+    @State private var search: LibrarySearchModel
     @State private var isChoosingFolder = false
+
+    init() {
+        let index = SQLiteLibraryIndex()
+        let metadataService = TrackMetadataService()
+        _library = State(initialValue: LibraryFolderModel(service: IndexedLibraryService(index: index, metadata: metadataService)))
+        _metadata = State(initialValue: TrackMetadataModel(service: metadataService))
+        _search = State(initialValue: LibrarySearchModel(index: index))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,7 +38,7 @@ struct WelcomeView: View {
                         isChoosingFolder = true
                     }
                     if library.summary != nil || library.errorMessage != nil {
-                        Button("重新扫描", systemImage: "arrow.clockwise") { library.restore() }
+                        Button("重新扫描", systemImage: "arrow.clockwise") { library.rescan() }
                     }
                 }.disabled(library.isWorking)
             }.padding(20)
@@ -51,11 +60,31 @@ struct WelcomeView: View {
                 Text("有 \(skipped) 个项目无法读取，已跳过。 ")
                     .foregroundStyle(.secondary)
             }
+            if let summary = library.summary {
+                HStack {
+                    TextField("搜索标题或艺术家", text: $search.query)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("搜索标题或艺术家")
+                    if !search.query.isEmpty { Button("清除搜索") { search.query = "" } }
+                    Text(search.isSearching ? "搜索中…" : "\(search.results.count) / \(summary.scan.flacCount) 首")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                    Text(summary.restoredFromIndex ? "已恢复保存的曲库" : "曲库已保存")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 20).padding(.bottom, 12)
+                .disabled(library.isWorking || summary.indexRevision == nil)
+            }
+            if let error = search.errorMessage {
+                Text(error).foregroundStyle(.red).padding(.horizontal, 20)
+            }
             Divider()
             if let summary = library.summary, !summary.scan.tracks.isEmpty {
+                if search.results.isEmpty {
+                    ContentUnavailableView(search.isSearching ? "正在搜索…" : "没有匹配的歌曲", systemImage: "magnifyingglass", description: Text("尝试歌曲标题或艺术家名称，或清除搜索。"))
+                } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(summary.scan.tracks) { track in
+                        ForEach(search.results) { track in
                             let information = metadata.value(for: track)
                             Button {
                                 if let bookmark = summary.bookmarkData { playback.play(track, bookmark: bookmark) }
@@ -81,6 +110,7 @@ struct WelcomeView: View {
                         }
                     }.padding(12)
                 }
+                }
             } else {
                 ContentUnavailableView(
                     library.summary == nil ? "添加音乐文件夹" : "没有找到 FLAC 文件",
@@ -93,11 +123,17 @@ struct WelcomeView: View {
         }
         .frame(minWidth: 760, minHeight: 520)
         .task { library.restoreIfNeeded() }
-        .onChange(of: library.summary) {
+        .onChange(of: library.summary?.bookmarkData) {
             playback.reset()
             if library.summary == nil { metadata.load(nil) }
         }
-        .onChange(of: library.revision) { metadata.load(library.summary) }
+        .onChange(of: library.revision) {
+            metadata.load(library.summary)
+            search.configure(library.summary)
+        }
+        .onChange(of: library.summary == nil) {
+            if library.summary == nil { search.configure(nil) }
+        }
         .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):

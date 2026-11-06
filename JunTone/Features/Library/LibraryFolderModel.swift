@@ -35,6 +35,8 @@ final class LibraryFolderModel {
         perform(.select(url))
     }
 
+    func rescan() { perform(.rescan) }
+
     func cancel() {
         task?.cancel()
         task = nil
@@ -51,6 +53,7 @@ final class LibraryFolderModel {
     private enum Action: Sendable {
         case restore
         case select(URL)
+        case rescan
     }
 
     private func perform(_ action: Action) {
@@ -67,6 +70,7 @@ final class LibraryFolderModel {
                 switch action {
                 case .restore: result = try await service.restore()
                 case .select(let url): result = try await service.select(url)
+                case .rescan: result = try await service.rescan()
                 }
                 try Task.checkCancellation()
                 guard let self, self.requestID == id else { return }

@@ -2,9 +2,13 @@ import Foundation
 
 protocol TrackMetadataProviding: Sendable {
     func metadata(for track: LibraryTrack, bookmark: Data) async throws -> TrackMetadata
+    func invalidateCache() async
 }
 
+extension TrackMetadataProviding { func invalidateCache() async {} }
+
 actor TrackMetadataService: TrackMetadataProviding {
+    func invalidateCache() { cache = [:]; bytes = 0 }
     private struct Key: Hashable {
         let bookmark: Data
         let path: String

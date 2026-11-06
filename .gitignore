@@ -14,3 +14,7 @@ xcuserdata/
 *.mobileprovision
 TestMusic/
 LocalMusic/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*

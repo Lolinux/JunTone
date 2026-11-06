@@ -1,14 +1,22 @@
 import Foundation
 
 struct LibraryFolderSummary: Equatable, Sendable {
-    let name: String
+    var name: String
     let scan: FolderScanResult
     var bookmarkData: Data? = nil
+    var indexedMetadata: [String: TrackMetadata]? = nil
+    var indexRevision: String? = nil
+    var restoredFromIndex = false
 }
 
 protocol LibraryFolderServing: Sendable {
     func restore() async throws -> LibraryFolderSummary?
     func select(_ url: URL) async throws -> LibraryFolderSummary
+    func rescan() async throws -> LibraryFolderSummary?
+}
+
+extension LibraryFolderServing {
+    func rescan() async throws -> LibraryFolderSummary? { try await restore() }
 }
 
 actor LibraryFolderService: LibraryFolderServing {

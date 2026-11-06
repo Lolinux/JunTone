@@ -158,3 +158,11 @@ AVAudioPlayer 已通过 NativeAudioEngine actor 接入真实沙盒应用；授�
 自动化夹具使用系统 AVAudioFile 写出有效 FLAC，再按 [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html) 的元数据块规则添加测试标签/图片，没有复制规范中的代码或音频示例。实测证明 commonMetadata 为空的夹具仍能通过原始集合读取完整字段；缺失标签和损坏封面不妨碍音频播放。
 
 采用按授权、路径、文件大小和修改时间区分的内存 LRU 缓存，不落磁盘；命中、失效、目录隔离与预算淘汰有自动化结果。39 项全量测试及真实 GUI 操作的证据边界见 [VALIDATION.md](VALIDATION.md) 的 0.0.4 节。没有新增第三方标签或图片依赖。
+
+## 后续实测补充：0.0.5 SQLite 持久化与搜索（2026-11-06）
+
+系统 SQLite3 已从探针接入应用仓储 actor。使用 [参数绑定](https://www.sqlite.org/c3ref/bind_blob.html) 保存文本/书签/缩略图，使用 [显式事务](https://www.sqlite.org/lang_transaction.html) 原子替换曲库，使用 [user_version](https://www.sqlite.org/pragma.html#pragma_user_version) 管理 schema v1。没有引入 Homebrew SQLite、ORM 或 SwiftData。
+
+搜索采用 SQLite [instr / lower](https://www.sqlite.org/lang_corefunc.html)，提供中文子串和 ASCII 大小写忽略，且特殊字符为字面量；不使用 FTS，不宣称 Unicode 全量折叠或大库索引性能。持久化 UUID 限制查询曲库版本。
+
+真实沙盒中保存 13 条曲目，标题/艺术家/专辑/封面各 13 项；完全退出重开后直接恢复，数据库内容与索引版本不变。恢复路径注入会失败的扫描/读取依赖仍能通过，58 项全量测试包含迁移、回滚、版本保护与搜索隔离。详细证据和限制见 [VALIDATION.md](VALIDATION.md) 的 0.0.5 节。

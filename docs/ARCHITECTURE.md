@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.4 已实现目录授权/恢复、内存 FLAC 列表、单曲播放和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.5 已实现 SQLite 曲库索引、恢复/搜索、单曲播放和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -8,17 +8,17 @@
 
 ## 已实现的目录访问链路
 
-- `WelcomeView` 使用系统 `fileImporter` 选择单个目录，只呈现状态、名称、数量和操作。
+- `WelcomeView` 使用系统 `fileImporter` 选择单个目录，在初始化时向曲库服务和搜索模型注入同一个 SQLite actor；界面不执行 SQL。
 - `LibraryFolderModel` 隔离在 MainActor，持有可取消任务；使用请求 ID 防止已取消/被替换任务回写界面。
 - `LibraryFolderService` 是 actor，协调书签解析、授权、扫描与保存。每次成功获取 security scope 都用 `defer` 配对释放；跨后台扫描持有访问权。
 - `FLACFolderScanner` 在 detached task 中递归枚举，显式传递取消；按扩展名计数，返回排序后的相对路径曲目列表，跳过隐藏项、包和符号链接。不把失效根目录误判为 0 首，子项目失败可跳过并统计。
 - `SecurityScopedFolderAccess` 创建只读、app-scoped security bookmark，恢复时不弹系统 UI、不自动挂载卷。过期书签在有效授权内重新生成。
-- `FolderBookmarkStore` 原子写入沙盒 Application Support 下的 `JunTone/LibraryFolder.bookmark`。当前只有授权配置，无曲目数据库；新目录只有扫描和保存都成功后才替换旧配置。
+- `FolderBookmarkStore` 保留旧版本授权文件的兼容读取。0.0.5 起 `IndexedLibraryService` 首次迁入 SQLite，以后优先恢复数据库中的书签和曲目；旧文件不再写入。原 `LibraryFolderService` 保留为基础目录访问实现和测试入口，不作为新应用启动的权威曲库来源。
 - `JunToneTests` 对扫描、文件持久化、服务的访问生命周期和模型的异步状态做自动化测试；涉及系统授权的真实端到端测试另用沙盒 GUI 完成。
 
 ## 已实现的单曲播放链路
 
-- `LibraryTrack` 只保存相对路径，名称回退为文件名；`LibraryFolderSummary` 将对应书签数据和列表一起传递，避免换目录时误用另一份授权。列表只驻留内存，无 SQLite 曲目索引。
+- `LibraryTrack` 保存相对路径，名称回退为文件名；`LibraryFolderSummary` 将书签、曲目、已保存元数据和索引版本一起传递。SQLite 为持久化来源，UI 加载值快照。
 - `PlaybackFileAccess` 解析该书签、取得访问权，检查相对路径和规范化后的目录边界，拒绝路径穿越、缺失文件和符号链接。`ScopedAudioFile` 作为不可变资源持有访问权，析构时配对释放。
 - `AudioEngine` 协议隔离 UI；`NativeAudioEngine` actor 独占 AVAudioPlayer，初始化/准备和控制不在 MainActor 中执行，不跨隔离域传递 AVAudioPlayer。
 - 引擎将当前 `ScopedAudioFile` 保留到停止、替换或清空；暂停/自然结束保留当前文件以便继续/重播。完成/解码错误代理经异步事件转回 actor，通过 session ID 忽略过期事件；跳转也更新事件 session。
@@ -27,19 +27,32 @@
 
 ## 已实现的标签与封面链路
 
-- `TrackMetadataModel` 在目录扫描完成后后台逐首补齐数据，列表无需等待元数据加载完毕即可播放。扫描 revision 使相同目录的重新扫描也触发刷新；目录变化/清空时取消旧任务，以请求 ID 防止旧结果覆盖新目录同路径曲目。
+- 0.0.5 的首次建库/重扫由 `IndexedLibraryService` 后台读取并持久化元数据；`TrackMetadataModel` 直接接收保存的快照。非索引兼容路径仍支持后台逐首补齐。目录变化/清空时取消旧任务，以请求 ID 防止旧结果覆盖新目录同路径曲目。
 - `TrackMetadataService` 复用带目录边界检查的文件访问服务，每次读取或缓存命中均重新取得访问权并确认文件属性，跨异步读取持有 scoped file，到结束/失败后释放。元数据任务不依赖 AudioEngine，不改变播放状态。
 - `NativeTrackMetadataReader` actor 调用 `AVURLAsset.load(.metadata)`，按 commonKey 或标准 Vorbis 字段提取标题、艺术家、专辑与图片。空白字符串按缺失处理；单个字段或封面异常保留其余可用信息并记录不含路径的警告。
 - `ArtworkThumbnail` 在后台用 ImageIO 校验/缩小并编码为 PNG，最长边 256 像素。输入上限 16 MiB，宽高各不超过 32768、像素总数不超过 1 亿；无效/超限图片回退占位图。
-- 缓存键包含书签、相对路径、大小和修改时间；读取期间文件属性改变不缓存该结果。LRU 最多 128 项、结果数据预算 16 MiB；这不是整个 UI 目录数据的内存上限。未建立磁盘封面缓存或数据库元数据表。
+- 扫描用 LRU 缓存键包含书签、路径、大小和修改时间；读取期间文件属性改变不缓存该结果。最多 128 项、结果数据预算 16 MiB；显式重扫先失效缓存。256 像素 PNG 缩略图随文本存 SQLite BLOB，无单独磁盘封面目录；该缓存预算不是整个 UI 的内存上限。
 - `TrackMetadata` 是 Sendable 值模型，保存文本和已处理 PNG Data，不将 AVMetadataItem/CGImage 跨 actor 传递给 UI。`AlbumArtwork` 仅在数据改变时创建 NSImage；列表和当前播放区共享相同曲目值，播放时钟刷新不会重复解析图片。
-- 当前目录的文本与缩略图在内存字典中随曲目数量增长；大曲库需后续测量和按需加载/数据库索引设计，不据 13 首实测承诺规模性能。
+- 当前目录的文本与缩略图在内存字典中随曲目数量增长；大曲库需后续测量和按需加载/分页设计，不据 13 首实测承诺规模性能。
+
+## 已实现的 SQLite 曲库与搜索
+
+- `SQLiteLibraryIndex` actor 使用系统 SQLite3 C API，连接与 statement 均限制在同步 actor 操作中，每次操作打开/关闭连接，所有用户字段绑定参数。数据库位于应用沙盒 Application Support 的 `JunTone/Library.sqlite`。
+- schema v1：`library_root` 保存唯一目录的显示名、书签和 UUID 索引版本；`tracks` 以相对路径为主键，保存原始标题、搜索用回退标题、艺术家、专辑、缩略图 BLOB、元数据警告与显示顺序。没有绝对路径列，不复制音频。
+- `PRAGMA user_version` 管理 schema；高于 1 的版本拒绝打开且不降级。损坏数据库报错保留文件，不自动删除或悄悄重建。
+- `BEGIN IMMEDIATE` 内替换 root 和全部 tracks，事务最后检查取消再提交。约束失败、非法路径或取消回滚；扫描不完整则提交前拒绝，原索引保留。未实现增量扫描。
+- 启动先读取一致性事务快照，只校验根目录授权/可读性，不枚举音乐或提取标签。过期书签刷新时保留已有曲目数据；数据库为空时才读取旧授权文件并首次扫描迁入。
+- `IndexedLibraryService` 在后台完成完整扫描和元数据提取，再一次性提交。单首元数据失败保存回退值并继续；新目录/重扫成功才发布新快照。
+- `TrackMetadataModel` 直接使用快照中的持久化值，不在恢复时再次访问音频。恢复不依赖内存缓存或临时文件。
+- `LibrarySearchModel` 负责输入防抖、结果状态与请求隔离；SQLite `instr(lower(...), lower(?))` 实现标题或艺术家子串查询。使用索引 UUID 约束查询版本，输入与目录更换时忽略旧结果；搜索不触发播放停止。
+- 这里“曲库索引”指持久化曲目目录；包含查询当前扫描文本列，未引入 FTS 或声称已有大库搜索性能。`lower` 只保证 ASCII 大小写折叠，中文直接子串匹配。
+- 共享仓储注入避免各 UI 模型争用不同写入源；单元测试宿主不启动真实曲库视图，所有数据库测试使用独立临时路径。
 
 ## 技术选择
 
 - **界面：SwiftUI，必要处补 AppKit。** SwiftUI 负责状态到界面的呈现；复杂分栏尺寸回报、原生表格交互或拖放如果难以稳定实现，再做小范围 AppKit 适配。
 - **音频：Apple 原生 AVFAudio / AVFoundation。** `NativeAudioEngine` 已接入应用单曲播放；探针与测试继续使用 AVAudioFile/AVURLAsset 验证辅助能力。长期稳定性和元数据索引仍需真实曲库验证，Core Audio 不直接进入首期业务代码。
-- **存储：系统 SQLite。** 未来通过仓储接口串行访问、显式事务和迁移。SwiftData 为对比项，本期不混用两种曲库数据库。
+- **存储：系统 SQLite。** 已通过仓储 actor 串行访问、显式事务和 schema 版本管理。SwiftData 为对比项，不混用两套曲库数据库。
 - **偏好：UserDefaults。** 用于简单界面偏好和版本化布局值；它不是第二套曲库数据库。不把整份曲库或图片塞入偏好。
 - **测试：XCTest。** 0.0.2 起建立宿主式单元测试 Target；初始化阶段的 API 探针继续独立保留。
 
@@ -70,10 +83,10 @@ UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。�
 
 ## 持久化规划
 
-建议实体：LibraryRoot（授权书签、扫描状态）、Track（稳定 ID、所属根目录、相对路径、文件标识、标签、时长、大小/修改时间）、Playlist 与 PlaylistItem。具体 schema 与迁移号在实现时落地。
+当前 schema v1 为单目录 root/track；曲目身份暂用目录内相对路径，播放时长仍由音频引擎读取。未来再迁移文件标识、时长/文件状态和增量扫描字段，以及 Playlist / PlaylistItem，不预建无用途的列。
 
 - 授权书签作为不透明数据保存；打开时处理过期和失权，成对调用 `startAccessingSecurityScopedResource` / `stopAccessingSecurityScopedResource`。
-- 曲库不复制用户音乐；封面缓存存文件，数据库保存引用，失效规则随文件修改时间更新。
+- 曲库不复制用户音乐；初期只将处理后的 PNG 缩略图存入数据库，便于原子恢复。后续大库/原尺寸图片如有需要再迁移到文件缓存，不与当前 BLOB 方案并行维护。
 - 不将临时绝对路径作为唯一业务身份。文件移动、重命名与重叠目录的去重需单独验证。
 - 数据库和缓存使用应用沙盒目录，不写回音乐目录。
 

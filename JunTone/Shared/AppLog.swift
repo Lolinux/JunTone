@@ -5,4 +5,5 @@ enum AppLog {
     static let library = Logger(subsystem: "com.juntone.app", category: "library")
     static let audio = Logger(subsystem: "com.juntone.app", category: "audio")
     static let metadata = Logger(subsystem: "com.juntone.app", category: "metadata")
+    static let persistence = Logger(subsystem: "com.juntone.app", category: "persistence")
 }
