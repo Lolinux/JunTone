@@ -10,13 +10,17 @@ struct LibraryFolderSummary: Equatable, Sendable {
 }
 
 enum LibraryScanProgress: Equatable, Sendable {
+    case restoring
     case enumerating
+    case discovering(found: Int, visited: Int)
     case metadata(completed: Int, total: Int)
     case saving
 
     var caption: String {
         switch self {
+        case .restoring: "正在读取已保存的曲库…"
         case .enumerating: "正在查找 FLAC 文件…"
+        case .discovering(let found, let visited): "已检查 \(visited) 个项目，发现 \(found) 首 FLAC"
         case .metadata(let completed, let total): "读取歌曲信息 \(completed) / \(total)"
         case .saving: "正在保存曲库…"
         }
@@ -75,7 +79,9 @@ actor LibraryFolderService: LibraryFolderServing {
         defer { access.stopAccess(to: url) }
 
         await progress?(.enumerating)
-        let scan = try await scanner.scan(url)
+        let scan = try await scanner.scan(url, progress: { update in
+            await progress?(.discovering(found: update.found, visited: update.visited))
+        })
         try Task.checkCancellation()
         var bookmarkData = existingBookmark
         if saveBookmark {

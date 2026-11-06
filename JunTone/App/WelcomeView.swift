@@ -29,10 +29,6 @@ struct WelcomeView: View {
                     }
                 }
                 Spacer()
-                if library.isWorking {
-                    ProgressView().controlSize(.small)
-                    Button("取消扫描") { library.cancel() }
-                }
                 HStack {
                     Button(library.summary == nil ? "添加音乐文件夹" : "更换音乐文件夹", systemImage: "folder.badge.plus") {
                         isChoosingFolder = true
@@ -43,21 +39,9 @@ struct WelcomeView: View {
                 }.disabled(library.isWorking)
             }.padding(20)
 
-            if let progress = library.scanProgress {
-                HStack(spacing: 12) {
-                    Text(progress.caption).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    if case .metadata(let completed, let total) = progress {
-                        ProgressView(value: Double(completed), total: Double(max(1, total)))
-                            .frame(maxWidth: 240)
-                    }
-                }
-                .padding(.horizontal, 20).padding(.bottom, 12)
-            }
+            LibraryImportStatusView(model: library)
             if let error = library.errorMessage {
                 Text(error).foregroundStyle(.red).padding(.horizontal, 20)
-            }
-            if let status = library.statusMessage {
-                Text(status).foregroundStyle(.secondary)
             }
             if metadata.isLoading {
                 Text("正在读取歌曲信息…").font(.caption).foregroundStyle(.secondary)
@@ -82,7 +66,7 @@ struct WelcomeView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 20).padding(.bottom, 12)
-                .disabled(library.isWorking || summary.indexRevision == nil)
+                .disabled(summary.indexRevision == nil)
             }
             if let error = search.errorMessage {
                 Text(error).foregroundStyle(.red).padding(.horizontal, 20)
@@ -119,11 +103,16 @@ struct WelcomeView: View {
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("\(information.displayTitle(for: track))，艺术家：\(information.displayArtist)，专辑：\(information.displayAlbum)")
                                     .accessibilityValue(information.artwork == nil ? "暂无封面" : "封面已载入")
-                                    .disabled(library.isWorking || summary.bookmarkData == nil)
+                                    .disabled(summary.bookmarkData == nil)
                                 }
                             }.padding(12)
                         }
                     }
+                } else if library.isWorking {
+                    ContentUnavailableView(
+                        "正在加载音乐库", systemImage: "externaldrive.badge.plus",
+                        description: Text("任务进度显示在上方，完成后即可浏览歌曲。")
+                    )
                 } else {
                     ContentUnavailableView(
                         library.summary == nil ? "添加音乐文件夹" : "没有找到 FLAC 文件",

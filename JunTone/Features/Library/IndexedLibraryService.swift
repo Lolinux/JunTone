@@ -53,7 +53,9 @@ actor IndexedLibraryService: LibraryFolderServing {
         try acquire(url)
         defer { access.stopAccess(to: url) }
         await progress?(.enumerating)
-        let scan = try await scanner.scan(url)
+        let scan = try await scanner.scan(url, progress: { update in
+            await progress?(.discovering(found: update.found, visited: update.visited))
+        })
         guard scan.skippedItemCount == 0 else { throw LibraryIndexError.incompleteScan }
         let bookmarkData: Data
         do { bookmarkData = try bookmark ?? access.createBookmark(for: url) }
@@ -65,6 +67,7 @@ actor IndexedLibraryService: LibraryFolderServing {
         let values = try await withThrowingTaskGroup(of: (String, TrackMetadata).self) { group in
             var next = 0
             var values: [String: TrackMetadata] = [:]
+            var lastReport = ContinuousClock.now
             for track in tracks.prefix(4) {
                 group.addTask { try await Self.read(track, bookmark: bookmarkData, provider: provider) }
                 next += 1
@@ -72,8 +75,9 @@ actor IndexedLibraryService: LibraryFolderServing {
             while let (path, value) = try await group.next() {
                 try Task.checkCancellation()
                 values[path] = value
-                if values.count % 5 == 0 || values.count == tracks.count {
+                if lastReport.duration(to: ContinuousClock.now) >= .milliseconds(100) || values.count == tracks.count {
                     await progress?(.metadata(completed: values.count, total: tracks.count))
+                    lastReport = ContinuousClock.now
                 }
                 if next < tracks.count {
                     let track = tracks[next]

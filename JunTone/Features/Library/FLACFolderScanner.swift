@@ -12,24 +12,63 @@ struct FolderScanResult: Equatable, Sendable {
     var tracks: [LibraryTrack] = []
 }
 
+struct FolderEnumerationUpdate: Equatable, Sendable {
+    let found: Int
+    let visited: Int
+}
+
+typealias FolderEnumerationHandler = @Sendable (FolderEnumerationUpdate) async -> Void
+
 protocol FolderScanning: Sendable {
     func scan(_ url: URL) async throws -> FolderScanResult
+    func scan(_ url: URL, progress: FolderEnumerationHandler?) async throws -> FolderScanResult
+}
+
+extension FolderScanning {
+    func scan(_ url: URL, progress: FolderEnumerationHandler?) async throws -> FolderScanResult {
+        try await scan(url)
+    }
 }
 
 struct FLACFolderScanner: FolderScanning {
     func scan(_ url: URL) async throws -> FolderScanResult {
+        try await scan(url, progress: nil)
+    }
+
+    func scan(_ url: URL, progress: FolderEnumerationHandler?) async throws -> FolderScanResult {
+        let channel = AsyncStream<FolderEnumerationUpdate>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observer = Task {
+            for await update in channel.stream {
+                guard !Task.isCancelled else { return }
+                await progress?(update)
+            }
+        }
         let worker = Task.detached(priority: .userInitiated) {
-            try Self.countFiles(in: url)
+            defer { channel.continuation.finish() }
+            return try Self.countFiles(in: url, report: { channel.continuation.yield($0) })
         }
         return try await withTaskCancellationHandler {
-            try await worker.value
+            do {
+                let result = try await worker.value
+                await observer.value
+                try Task.checkCancellation()
+                return result
+            } catch {
+                observer.cancel()
+                channel.continuation.finish()
+                await observer.value
+                throw error
+            }
         } onCancel: {
             worker.cancel()
+            observer.cancel()
+            channel.continuation.finish()
         }
     }
 
-    private static func countFiles(in root: URL) throws -> FolderScanResult {
+    private static func countFiles(in root: URL, report: @Sendable (FolderEnumerationUpdate) -> Void) throws -> FolderScanResult {
         try Task.checkCancellation()
+        report(FolderEnumerationUpdate(found: 0, visited: 0))
         let manager = FileManager.default
         do {
             let values = try root.resourceValues(forKeys: [.isDirectoryKey])
@@ -53,9 +92,16 @@ struct FLACFolderScanner: FolderScanning {
         ) else { throw LibraryFolderError.folderUnavailable }
 
         var count = 0
+        var visited = 0
+        var lastReport = ContinuousClock.now
         var tracks: [LibraryTrack] = []
         for case let file as URL in enumerator {
             try Task.checkCancellation()
+            visited += 1
+            if lastReport.duration(to: ContinuousClock.now) >= .milliseconds(100) {
+                report(FolderEnumerationUpdate(found: count, visited: visited))
+                lastReport = ContinuousClock.now
+            }
             do {
                 let values = try file.resourceValues(forKeys: keys)
                 if values.isSymbolicLink == true {
@@ -73,6 +119,7 @@ struct FLACFolderScanner: FolderScanning {
         }
         try Task.checkCancellation()
         tracks.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        report(FolderEnumerationUpdate(found: count, visited: visited))
         return FolderScanResult(flacCount: count, skippedItemCount: skipped, tracks: tracks)
     }
 }

@@ -12,12 +12,73 @@ final class LibraryFolderModelTests: XCTestCase {
         model.cancel()
         await service.reportLateProgress()
         XCTAssertNil(model.scanProgress)
-        XCTAssertFalse(model.isWorking)
+        XCTAssertTrue(model.isWorking)
+        XCTAssertTrue(model.isCancelling)
+        XCTAssertFalse(model.canCancel)
         await service.completeRestore()
         await service.waitForCompletion()
-        for _ in 0..<10 { await Task.yield() }
+        try await waitForIdle(model)
+        XCTAssertEqual(model.activity?.state, .cancelled)
         XCTAssertNil(model.scanProgress)
         XCTAssertNil(model.summary)
+    }
+
+    func testBackgroundOperationRetainsLibraryUntilCleanupAndCanBeDismissed() async throws {
+        let service = ControlledFolderService()
+        let model = LibraryFolderModel(service: service)
+        model.select(URL(fileURLWithPath: "/test/kept"))
+        try await waitForIdle(model)
+        XCTAssertEqual(model.activity?.state, .completed(1))
+        XCTAssertNotNil(model.activity?.finishedAt)
+        model.restore()
+        await service.waitForRestore()
+        XCTAssertEqual(model.summary?.name, "kept")
+        XCTAssertTrue(model.canCancel)
+        model.dismissActivity()
+        XCTAssertNotNil(model.activity, "A running task must remain visible")
+        model.cancel()
+        XCTAssertEqual(model.summary?.name, "kept")
+        XCTAssertEqual(model.activity?.state, .cancelling)
+        await service.completeRestore()
+        await service.waitForCompletion()
+        try await waitForIdle(model)
+        XCTAssertEqual(model.summary?.name, "kept")
+        XCTAssertEqual(model.activity?.state, .cancelled)
+        model.dismissActivity()
+        XCTAssertNil(model.activity)
+        XCTAssertEqual(model.summary?.name, "kept")
+    }
+
+    func testSavePhaseCannotClaimLateCancellationAfterCommit() async throws {
+        let service = ControlledFolderService()
+        let model = LibraryFolderModel(service: service)
+        model.restore()
+        await service.waitForRestore()
+        await service.reportSaving()
+        XCTAssertFalse(model.canCancel)
+        model.cancel()
+        XCTAssertFalse(model.isCancelling)
+        await service.completeRestore()
+        await service.waitForCompletion()
+        try await waitForIdle(model)
+        XCTAssertEqual(model.summary?.name, "old")
+        XCTAssertNil(model.errorMessage)
+    }
+
+    func testImportProgressUsesKnownTotalOnlyAndElapsedStopsOnCompletion() {
+        let start = Date(timeIntervalSince1970: 100)
+        var activity = LibraryImportActivity(operation: .select, startedAt: start, progress: .enumerating)
+        XCTAssertNil(activity.fraction)
+        activity.progress = .discovering(found: 1500, visited: 2000)
+        XCTAssertNil(activity.fraction, "Directory discovery has no known total")
+        activity.progress = .metadata(completed: 2500, total: 10000)
+        XCTAssertEqual(activity.fraction, 0.25)
+        activity.progress = .saving
+        XCTAssertNil(activity.fraction, "Metadata completion is not a completed database save")
+        XCTAssertEqual(activity.elapsedDescription(at: start.addingTimeInterval(65)), "已用时 1:05")
+        activity.finishedAt = start.addingTimeInterval(65)
+        activity.state = .completed(10000)
+        XCTAssertEqual(activity.elapsedDescription(at: start.addingTimeInterval(1000)), "已用时 1:05")
     }
 
     func testCancelledTaskCannotPublishLateResult() async throws {
@@ -90,6 +151,7 @@ private actor ControlledFolderService: LibraryFolderServing {
     }
 
     func reportLateProgress() async { await progress?(.metadata(completed: 99, total: 100)) }
+    func reportSaving() async { await progress?(.saving) }
 
     func select(_ url: URL, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary {
         LibraryFolderSummary(name: url.lastPathComponent, scan: FolderScanResult(flacCount: 1, skippedItemCount: 0))

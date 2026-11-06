@@ -2,6 +2,19 @@ import XCTest
 @testable import JunTone
 
 final class LibraryFolderTests: XCTestCase {
+    func testEnumerationProgressKeepsFinalCountsForLargeGeneratedTree() async throws {
+        let root = try temporaryDirectory()
+        for index in 0..<1200 { try Data().write(to: root.appending(path: "generated-\(index).flac")) }
+        try Data().write(to: root.appending(path: "notes.txt"))
+        let recorder = EnumerationProgressRecorder()
+        let result = try await FLACFolderScanner().scan(root, progress: { await recorder.record($0) })
+        XCTAssertEqual(result.flacCount, 1200)
+        let updates = await recorder.updates
+        XCTAssertEqual(updates.last, FolderEnumerationUpdate(found: 1200, visited: 1201))
+        XCTAssertEqual(updates.map(\.found), updates.map(\.found).sorted())
+        XCTAssertLessThan(updates.count, 1200, "Progress must not queue one UI update per file")
+    }
+
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -156,6 +169,11 @@ final class LibraryFolderTests: XCTestCase {
     func testCorruptedBookmarkIsRecoverable() async throws {
         XCTAssertThrowsError(try SecurityScopedFolderAccess().resolveBookmark(Data("invalid bookmark".utf8)))
     }
+}
+
+private actor EnumerationProgressRecorder {
+    private(set) var updates: [FolderEnumerationUpdate] = []
+    func record(_ update: FolderEnumerationUpdate) { updates.append(update) }
 }
 
 private struct FixedScanner: FolderScanning {
