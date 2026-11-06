@@ -23,6 +23,10 @@ struct PlaybackControls: View {
             HStack {
                 Text(model.isLoading ? "正在加载…" : model.snapshot.state.rawValue)
                     .foregroundStyle(.secondary)
+                if let index = model.queue.index {
+                    Text("顺序播放 · \(index + 1) / \(model.queue.tracks.count)")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
                 Spacer()
                 Text("\(Self.time(isScrubbing ? scrubPosition : model.snapshot.position)) / \(Self.time(model.snapshot.duration))")
                     .monospacedDigit()
@@ -41,10 +45,14 @@ struct PlaybackControls: View {
             .accessibilityValue(Self.time(isScrubbing ? scrubPosition : model.snapshot.position))
 
             HStack(spacing: 16) {
+                Button("上一首", systemImage: "backward.end.fill") { model.previous() }
+                    .disabled(!model.canPlayPrevious)
                 Button(model.snapshot.state == .playing ? "暂停" : "播放", systemImage: model.snapshot.state == .playing ? "pause.fill" : "play.fill") {
                     model.togglePlayback()
                 }
                 .disabled(model.selectedTrack == nil || model.isLoading || model.isCommandRunning)
+                Button("下一首", systemImage: "forward.end.fill") { model.next() }
+                    .disabled(!model.canPlayNext)
                 Button("停止", systemImage: "stop.fill") { model.stop() }
                     .disabled(model.selectedTrack == nil)
                 Spacer()
@@ -55,6 +63,10 @@ struct PlaybackControls: View {
             }
             if let error = model.errorMessage {
                 Text(error).foregroundStyle(.red).accessibilityLabel("播放错误：\(error)")
+                if model.snapshot.state == .failed && model.canPlayNext {
+                    Text("已暂停连续播放，可点击下一首继续。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(20)

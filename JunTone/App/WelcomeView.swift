@@ -87,7 +87,9 @@ struct WelcomeView: View {
                         ForEach(search.results) { track in
                             let information = metadata.value(for: track)
                             Button {
-                                if let bookmark = summary.bookmarkData { playback.play(track, bookmark: bookmark) }
+                                if let bookmark = summary.bookmarkData {
+                                    playback.play(track, in: summary.scan.tracks, bookmark: bookmark)
+                                }
                             } label: {
                                 HStack(spacing: 12) {
                                     AlbumArtwork(data: information.artwork, size: 40)

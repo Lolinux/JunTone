@@ -10,6 +10,7 @@ struct PlaybackSnapshot: Equatable, Sendable {
     var state: PlaybackState = .idle
     var position: TimeInterval = 0
     var duration: TimeInterval = 0
+    var completedNaturally = false
 }
 
 protocol AudioEngine: Sendable {
@@ -30,6 +31,7 @@ actor NativeAudioEngine: AudioEngine {
     private var session: UUID?
     private var state: PlaybackState = .idle
     private var duration: TimeInterval = 0
+    private var completedNaturally = false
     private let volume: Float
 
     init(volume: Float = 0.5) { self.volume = volume }
@@ -65,6 +67,7 @@ actor NativeAudioEngine: AudioEngine {
         guard let player else { throw PlaybackError.cannotPlay }
         if state == .ended || player.currentTime >= duration { player.currentTime = 0 }
         guard player.play() else { clear(); state = .failed; throw PlaybackError.cannotPlay }
+        completedNaturally = false
         state = .playing
         return snapshot()
     }
@@ -96,6 +99,7 @@ actor NativeAudioEngine: AudioEngine {
         guard let player else { throw PlaybackError.cannotPlay }
         let target = min(max(0, seconds), duration)
         let wasPlaying = state == .playing
+        completedNaturally = false
         // Invalidate queued completion callbacks from before this seek.
         let id = UUID()
         let delegate = PlayerDelegate { [weak self] success in
@@ -123,12 +127,12 @@ actor NativeAudioEngine: AudioEngine {
         case .playing, .paused: position = min(max(0, player?.currentTime ?? 0), duration)
         default: position = 0
         }
-        return PlaybackSnapshot(state: state, position: position, duration: duration)
+        return PlaybackSnapshot(state: state, position: position, duration: duration, completedNaturally: completedNaturally)
     }
 
     private func didFinish(session id: UUID, success: Bool) {
         guard session == id else { return }
-        if success { state = .ended }
+        if success { state = .ended; completedNaturally = true }
         else { clear(); state = .failed }
     }
 
@@ -141,6 +145,7 @@ actor NativeAudioEngine: AudioEngine {
         file = nil
         duration = 0
         state = .idle
+        completedNaturally = false
     }
 }
 

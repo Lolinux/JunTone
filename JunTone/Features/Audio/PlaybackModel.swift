@@ -4,7 +4,10 @@ import Observation
 @MainActor
 @Observable
 final class PlaybackModel {
-    private(set) var selectedTrack: LibraryTrack?
+    private(set) var queue = PlaybackQueue()
+    var selectedTrack: LibraryTrack? { queue.current }
+    var canPlayPrevious: Bool { queue.hasPrevious }
+    var canPlayNext: Bool { queue.hasNext }
     private(set) var snapshot = PlaybackSnapshot()
     private(set) var isLoading = false
     private(set) var isCommandRunning = false
@@ -29,10 +32,24 @@ final class PlaybackModel {
 
     deinit { operation?.cancel(); ticker?.cancel() }
 
-    func play(_ track: LibraryTrack, bookmark: Data) {
+    func play(_ track: LibraryTrack, in tracks: [LibraryTrack]? = nil, bookmark: Data) {
+        guard queue.start(track, in: tracks ?? [track]) else { return }
+        load(track, bookmark: bookmark)
+    }
+
+    func next() {
+        guard let bookmark, queue.next(), let track = queue.current else { return }
+        load(track, bookmark: bookmark)
+    }
+
+    func previous() {
+        guard let bookmark, queue.previous(), let track = queue.current else { return }
+        load(track, bookmark: bookmark)
+    }
+
+    private func load(_ track: LibraryTrack, bookmark: Data) {
         invalidate()
         let id = session
-        selectedTrack = track
         self.bookmark = bookmark
         snapshot = PlaybackSnapshot()
         isLoading = true
@@ -51,7 +68,7 @@ final class PlaybackModel {
                 self.isLoading = false
                 self.operation = nil
                 self.startPolling(session: id)
-                AppLog.audio.info("Single-track playback started")
+                AppLog.audio.info("Queue track playback started")
             } catch {
                 guard let self, self.session == id else { return }
                 self.isLoading = false
@@ -59,7 +76,7 @@ final class PlaybackModel {
                 if !(error is CancellationError) {
                     self.snapshot = PlaybackSnapshot(state: .failed)
                     self.errorMessage = (error as? PlaybackError)?.localizedDescription ?? PlaybackError.cannotPlay.localizedDescription
-                    AppLog.audio.error("Single-track loading or playback failed")
+                    AppLog.audio.error("Queue track loading or playback failed")
                 }
             }
         }
@@ -68,7 +85,7 @@ final class PlaybackModel {
     func togglePlayback() {
         guard !isLoading && !isCommandRunning else { return }
         if [.stopped, .idle, .failed].contains(snapshot.state) {
-            if let selectedTrack, let bookmark { play(selectedTrack, bookmark: bookmark) }
+            if let selectedTrack, let bookmark { load(selectedTrack, bookmark: bookmark) }
         } else if snapshot.state == .playing {
             command(.pause)
         } else {
@@ -98,7 +115,7 @@ final class PlaybackModel {
     private func stop(clearSelection: Bool) {
         invalidate()
         let id = session
-        if clearSelection { selectedTrack = nil; bookmark = nil }
+        if clearSelection { queue = PlaybackQueue(); bookmark = nil }
         snapshot = PlaybackSnapshot(state: clearSelection ? .idle : .stopped, duration: clearSelection ? 0 : snapshot.duration)
         errorMessage = nil
         isCommandRunning = true
@@ -133,6 +150,7 @@ final class PlaybackModel {
                 self.isCommandRunning = false
                 self.operation = nil
                 self.errorMessage = nil
+                if result.state == .playing { self.startPolling(session: id) }
             } catch {
                 guard let self, self.session == id, self.commandID == commandID else { return }
                 self.isCommandRunning = false
@@ -149,12 +167,18 @@ final class PlaybackModel {
             while !Task.isCancelled {
                 guard let commandID = self?.commandID else { return }
                 let result = await engine.snapshot()
-                guard let self, self.session == id else { return }
+                guard !Task.isCancelled, let self, self.session == id else { return }
                 if self.commandID == commandID && !self.isCommandRunning {
                     self.snapshot = result
                     if result.state == .failed && self.errorMessage == nil {
                         self.errorMessage = PlaybackError.cannotDecode.localizedDescription
                     }
+                    if result.state == .ended && result.completedNaturally {
+                        // Replacing the session cancels this ticker; consume completion only once.
+                        self.next()
+                        return
+                    }
+                    if result.state == .failed { return }
                 }
                 do { try await Task.sleep(for: .milliseconds(200)) }
                 catch { return }

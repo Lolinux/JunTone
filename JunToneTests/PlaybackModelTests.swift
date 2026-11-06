@@ -3,6 +3,157 @@ import XCTest
 
 @MainActor
 final class PlaybackModelTests: XCTestCase {
+    private let tracks = ["one.flac", "two.flac", "three.flac"].map { LibraryTrack(relativePath: $0) }
+
+    func testNavigationUsesFullQueueAndStopReplayKeepsIt() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        // The UI passes the full library even when the clicked track came from search.
+        model.play(tracks[1], in: tracks, bookmark: Data([1]))
+        try await settle(model)
+        XCTAssertEqual(model.queue.tracks, tracks)
+        model.next()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        XCTAssertFalse(model.canPlayNext)
+        model.next()
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        model.previous()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        model.stop()
+        try await settle(model)
+        model.togglePlayback()
+        try await settle(model)
+        XCTAssertEqual(model.queue.index, 1)
+        XCTAssertTrue(model.canPlayNext)
+        model.reset()
+        try await settle(model)
+        XCTAssertTrue(model.queue.tracks.isEmpty)
+        XCTAssertFalse(model.canPlayNext)
+        XCTAssertFalse(model.canPlayPrevious)
+    }
+
+    func testNaturalCompletionAdvancesExactlyOnceAndQueueEndCanReplay() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[1], in: tracks, bookmark: Data())
+        try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.selectedTrack == self.tracks[2] && !model.isLoading }
+        XCTAssertEqual(model.snapshot.state, .playing)
+        await engine.complete()
+        try await waitUntil { model.snapshot.state == .ended }
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 2)
+        model.togglePlayback()
+        try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.snapshot.state == .ended }
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        model.reset()
+        try await settle(model)
+    }
+
+    func testManualSeekToEndAndPauseDoNotAdvance() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        model.togglePlayback()
+        try await settle(model)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.snapshot.state, .paused)
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        model.seek(to: 120)
+        try await settle(model)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.snapshot.state, .ended)
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        model.togglePlayback()
+        try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.selectedTrack == self.tracks[1] && !model.isLoading }
+        model.reset()
+        try await settle(model)
+    }
+
+    func testFailedNextTrackStopsAndAllowsManualRecovery() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles(failedPath: "two.flac"))
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.snapshot.state == .failed }
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        XCTAssertEqual(model.errorMessage, PlaybackError.fileUnavailable.localizedDescription)
+        XCTAssertTrue(model.canPlayNext)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        model.next()
+        try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        XCTAssertNil(model.errorMessage)
+        model.reset()
+        try await settle(model)
+    }
+
+    func testDecodeFailureDoesNotAutomaticallySkip() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        await engine.fail()
+        try await waitUntil { model.snapshot.state == .failed }
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        XCTAssertNotNil(model.errorMessage)
+        model.next()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        XCTAssertEqual(model.snapshot.state, .playing)
+        model.reset()
+        try await settle(model)
+    }
+
+    func testOldCompletionCannotSkipTrackAfterManualNext() async throws {
+        let engine = ModelTestEngine()
+        await engine.delayCompletionSnapshot()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        await engine.waitForSnapshot()
+        model.next()
+        try await settle(model)
+        await engine.releaseSnapshot()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 2)
+        model.reset()
+        try await settle(model)
+    }
+
+    func testRapidNavigationCancelsOldLoadAndStopPreventsAutoplay() async throws {
+        let engine = ModelTestEngine(delayLoad: true)
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        await engine.waitForLoad()
+        model.next()
+        model.next()
+        try await settle(model)
+        await engine.finishLoad()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 1)
+        model.stop()
+        try await settle(model)
+        await engine.complete()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.snapshot.state, .stopped)
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+    }
+
     func testPauseSeekResumeStopAndReplay() async throws {
         let engine = ModelTestEngine()
         let model = PlaybackModel(engine: engine, files: ModelTestFiles())
@@ -65,12 +216,22 @@ final class PlaybackModelTests: XCTestCase {
         }
         XCTAssertFalse(model.isLoading || model.isCommandRunning, "Playback operation timed out")
     }
+
+    private func waitUntil(_ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !predicate() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(predicate(), "Playback state timed out")
+    }
 }
 
 private struct ModelTestFiles: PlaybackFileProviding {
     var fails = false
+    var failedPath: String?
     func open(_ track: LibraryTrack, bookmark: Data) async throws -> ScopedAudioFile {
         if fails { throw PlaybackError.accessDenied }
+        if track.relativePath == failedPath { throw PlaybackError.fileUnavailable }
         let root = URL(fileURLWithPath: "/test")
         return ScopedAudioFile(url: root.appending(path: track.relativePath), root: root, access: RecordingAccess(root: root))
     }
@@ -78,28 +239,58 @@ private struct ModelTestFiles: PlaybackFileProviding {
 
 private actor ModelTestEngine: AudioEngine {
     private var value = PlaybackSnapshot()
-    private let delayLoad: Bool
+    private var delayLoad: Bool
     private var pending: CheckedContinuation<Void, Never>?
     private var waiter: CheckedContinuation<Void, Never>?
+    private var delaysSnapshot = false
+    private var snapshotPending: CheckedContinuation<Void, Never>?
+    private var snapshotWaiter: CheckedContinuation<Void, Never>?
     private(set) var plays = 0
     init(delayLoad: Bool = false) { self.delayLoad = delayLoad }
 
     func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
         if delayLoad {
+            delayLoad = false
             await withCheckedContinuation { continuation in
                 pending = continuation
                 waiter?.resume(); waiter = nil
             }
         }
+        try Task.checkCancellation()
         value = PlaybackSnapshot(state: .stopped, duration: 120)
         return value
     }
-    func play() async throws -> PlaybackSnapshot { plays += 1; value.state = .playing; return value }
+    func play() async throws -> PlaybackSnapshot {
+        try Task.checkCancellation()
+        plays += 1; value.state = .playing; value.completedNaturally = false; return value
+    }
     func pause() async -> PlaybackSnapshot { value.state = .paused; return value }
     func stop() async -> PlaybackSnapshot { value.state = .stopped; value.position = 0; return value }
     func unload() async -> PlaybackSnapshot { value = PlaybackSnapshot(); return value }
-    func seek(to seconds: TimeInterval) async throws -> PlaybackSnapshot { value.position = seconds; return value }
-    func snapshot() async -> PlaybackSnapshot { value }
+    func seek(to seconds: TimeInterval) async throws -> PlaybackSnapshot {
+        value.position = seconds; value.completedNaturally = false
+        if seconds >= value.duration { value.state = .ended }
+        return value
+    }
+    func snapshot() async -> PlaybackSnapshot {
+        if delaysSnapshot {
+            delaysSnapshot = false
+            await withCheckedContinuation { continuation in
+                snapshotPending = continuation
+                snapshotWaiter?.resume(); snapshotWaiter = nil
+            }
+            return PlaybackSnapshot(state: .ended, position: 120, duration: 120, completedNaturally: true)
+        }
+        return value
+    }
+    func complete() { value.state = .ended; value.completedNaturally = true }
+    func fail() { value.state = .failed }
+    func delayCompletionSnapshot() { delaysSnapshot = true }
+    func waitForSnapshot() async {
+        if snapshotPending != nil { return }
+        await withCheckedContinuation { snapshotWaiter = $0 }
+    }
+    func releaseSnapshot() { snapshotPending?.resume(); snapshotPending = nil }
     func waitForLoad() async {
         if pending != nil { return }
         await withCheckedContinuation { waiter = $0 }

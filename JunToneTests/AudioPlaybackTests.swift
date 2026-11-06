@@ -64,11 +64,44 @@ final class AudioPlaybackTests: XCTestCase {
             result = await engine.snapshot()
         }
         XCTAssertEqual(result.state, .ended)
+        XCTAssertTrue(result.completedNaturally)
         XCTAssertEqual(result.position, result.duration)
         let replay = try await engine.play()
         XCTAssertEqual(replay.state, .playing)
+        XCTAssertFalse(replay.completedNaturally)
         XCTAssertLessThan(replay.position, 0.2)
         _ = await engine.stop()
+    }
+
+    @MainActor
+    func testNativeQueueAdvancesOnCompletionAndStopsAtLastTrack() async throws {
+        let root = try fixtureDirectory()
+        let first = try wave(in: root)
+        let second = root.appending(path: "second.wav")
+        try FileManager.default.copyItem(at: first, to: second)
+        let tracks = [first, second].map { LibraryTrack(relativePath: $0.lastPathComponent) }
+        let access = RecordingAccess(root: root)
+        let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access))
+        func waitUntil(_ predicate: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while !predicate() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(predicate(), "Native queue state timed out")
+        }
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await waitUntil { !model.isLoading }
+        XCTAssertEqual(model.snapshot.state, .playing)
+        model.seek(to: model.snapshot.duration - 0.15)
+        try await waitUntil { model.selectedTrack == tracks[1] && !model.isLoading }
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(access.stops, 1)
+        model.seek(to: model.snapshot.duration - 0.15)
+        try await waitUntil { model.snapshot.state == .ended }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        XCTAssertFalse(model.canPlayNext)
+        model.stop()
+        try await waitUntil { !model.isCommandRunning }
+        XCTAssertEqual(access.stops, 2)
     }
 
     func testSeekClampsAndRejectsNonFiniteValues() async throws {
@@ -79,6 +112,7 @@ final class AudioPlaybackTests: XCTestCase {
         XCTAssertEqual(beginning.position, 0)
         let end = try await engine.seek(to: 100)
         XCTAssertEqual(end.state, .ended)
+        XCTAssertFalse(end.completedNaturally)
         XCTAssertEqual(end.position, 2, accuracy: 0.02)
         do { _ = try await engine.seek(to: .nan); XCTFail("NaN must not reach AVAudioPlayer") }
         catch { XCTAssertEqual(error as? PlaybackError, .invalidSeek) }

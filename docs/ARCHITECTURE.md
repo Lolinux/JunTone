@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.5 已实现 SQLite 曲库索引、恢复/搜索、单曲播放和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.6 已实现 SQLite 曲库索引、恢复/搜索、顺序播放队列和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -16,14 +16,17 @@
 - `FolderBookmarkStore` 保留旧版本授权文件的兼容读取。0.0.5 起 `IndexedLibraryService` 首次迁入 SQLite，以后优先恢复数据库中的书签和曲目；旧文件不再写入。原 `LibraryFolderService` 保留为基础目录访问实现和测试入口，不作为新应用启动的权威曲库来源。
 - `JunToneTests` 对扫描、文件持久化、服务的访问生命周期和模型的异步状态做自动化测试；涉及系统授权的真实端到端测试另用沙盒 GUI 完成。
 
-## 已实现的单曲播放链路
+## 已实现的音频与顺序队列链路
 
 - `LibraryTrack` 保存相对路径，名称回退为文件名；`LibraryFolderSummary` 将书签、曲目、已保存元数据和索引版本一起传递。SQLite 为持久化来源，UI 加载值快照。
 - `PlaybackFileAccess` 解析该书签、取得访问权，检查相对路径和规范化后的目录边界，拒绝路径穿越、缺失文件和符号链接。`ScopedAudioFile` 作为不可变资源持有访问权，析构时配对释放。
 - `AudioEngine` 协议隔离 UI；`NativeAudioEngine` actor 独占 AVAudioPlayer，初始化/准备和控制不在 MainActor 中执行，不跨隔离域传递 AVAudioPlayer。
 - 引擎将当前 `ScopedAudioFile` 保留到停止、替换或清空；暂停/自然结束保留当前文件以便继续/重播。完成/解码错误代理经异步事件转回 actor，通过 session ID 忽略过期事件；跳转也更新事件 session。
 - `PlaybackModel` 在 MainActor 管理加载、命令和 200ms 时钟同步。请求标识隔离旧加载结果；命令标识防止旧时钟快照覆盖跳转/暂停。加载中停止会取消加载，不允许旧结果触发播放。
-- `PlaybackControls` 仅绑定状态和发出命令，拖动时暂存滑块位置，松手提交跳转。停止回零；暂停跳转不自动播放；播完停留在总时长且不自动切歌。
+- `PlaybackQueue` 是不依赖 UI/引擎的值模型，保存相对路径顺序和当前下标；首尾不循环。`WelcomeView` 点击歌曲时传入全曲库顺序，搜索结果不作为队列来源。搜索和授权未变化的同目录重扫不修改队列，下一次点击歌曲才使用新快照。
+- `PlaybackSnapshot.completedNaturally` 只由引擎成功完成代理设为 true；手动 seek 到末尾仍是 ended，但该标记为 false。`PlaybackModel` 只消费自然结束，切下一首时替换 session 并结束旧轮询，队尾不再切歌。手动重播重新启动轮询。
+- 停止保留队列/当前项并回零，重播从头开始；目录授权变化/清空时 reset 清空队列。队列不入库。加载、文件访问或运行时解码失败停在当前项，显示错误并允许手动下一首；不自动跳过失败文件。
+- `PlaybackControls` 仅绑定状态和发出命令，拖动时暂存滑块位置，松手提交跳转。暂停时跳转保持暂停；上一首/下一首始终启动目标曲目，首尾按钮禁用。控件显示当前队列位置。
 
 ## 已实现的标签与封面链路
 
@@ -51,7 +54,7 @@
 ## 技术选择
 
 - **界面：SwiftUI，必要处补 AppKit。** SwiftUI 负责状态到界面的呈现；复杂分栏尺寸回报、原生表格交互或拖放如果难以稳定实现，再做小范围 AppKit 适配。
-- **音频：Apple 原生 AVFAudio / AVFoundation。** `NativeAudioEngine` 已接入应用单曲播放；探针与测试继续使用 AVAudioFile/AVURLAsset 验证辅助能力。长期稳定性和元数据索引仍需真实曲库验证，Core Audio 不直接进入首期业务代码。
+- **音频：Apple 原生 AVFAudio / AVFoundation。** `NativeAudioEngine` 已接入应用顺序队列播放；探针与测试继续使用 AVAudioFile/AVURLAsset 验证辅助能力。长期稳定性和元数据索引仍需真实曲库验证，Core Audio 不直接进入首期业务代码。
 - **存储：系统 SQLite。** 已通过仓储 actor 串行访问、显式事务和 schema 版本管理。SwiftData 为对比项，不混用两套曲库数据库。
 - **偏好：UserDefaults。** 用于简单界面偏好和版本化布局值；它不是第二套曲库数据库。不把整份曲库或图片塞入偏好。
 - **测试：XCTest。** 0.0.2 起建立宿主式单元测试 Target；初始化阶段的 API 探针继续独立保留。
