@@ -172,3 +172,11 @@ AVAudioPlayer 已通过 NativeAudioEngine actor 接入真实沙盒应用；授�
 沿用原生引擎和已有完成代理，在播放快照中明确区分“成功自然完成”和“手动 seek 到总时长”。队列为纯值状态，由播放模型消费自然完成、更新 session 并加载下一首；不用 UI 状态变化推测文件是否自然播完，没有增加依赖或数据库 schema。
 
 70 项全量测试通过，其中有真实静音 AVAudioPlayer 两文件自然结束切歌测试和旧快照隔离回归测试。原真实 FLAC 曲库在沙盒 GUI 中验证搜索不改队列、自然切歌、队尾停止及手动到末尾不切歌。当前切歌受 200ms 轮询与加载影响，不承诺无缝或整库长期稳定性；证据见 [VALIDATION.md](VALIDATION.md) 的 0.0.6 节。
+
+## 后续实测补充：0.0.7 授权失败与测试签名隔离（2026-11-06）
+
+用户现场出现播放访问与重新选择目录均失败，完整退出再开后原书签可播放。排查确认 XCTest 与日常构建共享产物：测试会修改宿主签名，并自动加入测试用的绝对路径只读和测试进程服务权限。签名完整性校验通过，不代表该产物仍具备正常应用的权限边界。
+
+Apple 说明 [App Sandbox 依赖代码签名](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Introduction/Introduction.html)，并建议谨慎处理[签名代码的原地更新](https://developer.apple.com/documentation/security/updating-mac-software)。这些支持隔离测试与正常产物的决定，但不能仅凭文档断言此次系统拒绝的唯一原因；原日志未保留具体系统错误码，对照重签也未稳定复现同一失败。当前修复已证实的构建隔离缺陷，并补充不含路径的分阶段诊断。
+
+测试现使用独立目录和 Bundle ID，实际核对正常应用权限没有测试临时例外，测试宿主才包含 XCTest 权限。70 项测试结束后正常应用的二进制/签名/Info.plist 和生产索引保持不变；原 FLAC 的重新选择、播放、测试后访问与完整重启另做沙盒 UI 验证，见 [VALIDATION.md](VALIDATION.md)。

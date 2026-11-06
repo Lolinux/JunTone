@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.6 已实现 SQLite 曲库索引、恢复/搜索、顺序播放队列和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.7 修复构建/测试隔离与授权失败提示，已实现 SQLite 曲库索引、恢复/搜索、顺序播放队列和标签/封面显示；其余业务模块为规划。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -49,7 +49,7 @@
 - `TrackMetadataModel` 直接使用快照中的持久化值，不在恢复时再次访问音频。恢复不依赖内存缓存或临时文件。
 - `LibrarySearchModel` 负责输入防抖、结果状态与请求隔离；SQLite `instr(lower(...), lower(?))` 实现标题或艺术家子串查询。使用索引 UUID 约束查询版本，输入与目录更换时忽略旧结果；搜索不触发播放停止。
 - 这里“曲库索引”指持久化曲目目录；包含查询当前扫描文本列，未引入 FTS 或声称已有大库搜索性能。`lower` 只保证 ASCII 大小写折叠，中文直接子串匹配。
-- 共享仓储注入避免各 UI 模型争用不同写入源；单元测试宿主不启动真实曲库视图，所有数据库测试使用独立临时路径。
+- 共享仓储注入避免各 UI 模型争用不同写入源；单元测试宿主不启动真实曲库视图，所有数据库测试使用独立临时路径；测试还使用独立构建目录及应用身份，避免重新签名日常应用或共用其容器身份。
 
 ## 技术选择
 
@@ -96,6 +96,10 @@ UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。�
 ## 沙盒、构建与发布
 
 工程声明 App Sandbox、用户选择文件只读和 app-scoped bookmark 权限。0.0.2 已验证目录访问链路；0.0.3/0.0.4 已验证真实 FLAC 播放及标签/封面读取。CLI 探针不替代应用内验证。
+
+`test.sh` 将 XCTest 放入 `.build/tests`，通过 `JUNTONE_APP_BUNDLE_IDENTIFIER` 覆盖应用宿主身份为 `com.juntone.app.testhost`；正常应用保持 `com.juntone.app`。测试结束检查日常 Debug 应用的可执行文件、CodeResources 和 Info.plist 摘要不变。`build.sh` 在执行 Xcode 前检查目标配置应用是否正在运行，运行时拒绝覆盖；构建后验证签名并拒绝测试临时例外权限。`run.sh` 继承同一保护。直接从 Xcode 构建/运行仍需先退出旧实例。
+
+`SecurityScopedFolderAccess` 只在系统成功授予访问权后继续处理，不以文件可读或测试广泛权限替代授权。日志分别记录创建、解析和取得访问权失败，错误只包含域/编号；授权错误提示提供完整退出重开的恢复步骤。
 
 本机使用 ad-hoc 签名运行；构建日志明确提示此模式未启用 hardened runtime。工程保留 hardened runtime 设置用于未来正式签名，但不声称本机包具有正式分发保护。Developer ID、公证、下载隔离、其他机器安装与 App Store 尚未验证。
 

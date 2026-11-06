@@ -63,7 +63,7 @@ enum PlaybackError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .accessDenied: "无法访问音乐目录，请重新选择音乐文件夹。"
+        case .accessDenied: LibraryFolderError.authorizationInvalid.localizedDescription
         case .fileUnavailable: "歌曲文件不存在或无法读取，请重新扫描音乐目录。"
         case .cannotDecode: "无法读取这首歌曲，文件可能已损坏或编码不受支持。"
         case .cannotPlay: "无法开始播放，请检查音频输出设备后重试。"
