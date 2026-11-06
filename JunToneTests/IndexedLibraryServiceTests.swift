@@ -2,6 +2,49 @@ import XCTest
 @testable import JunTone
 
 final class IndexedLibraryServiceTests: XCTestCase {
+    func testBoundedConcurrentScanReportsProgressAndKeepsLibraryOrder() async throws {
+        let root = try directory()
+        let paths = (0..<12).map { "sample-\($0).flac" }
+        let provider = ParallelTestMetadata()
+        let progress = RecordedScanProgress()
+        let service = IndexedLibraryService(index: SQLiteLibraryIndex(fileURL: root.appending(path: "index.sqlite")), access: IndexTestAccess(root: root), scanner: IndexTestScanner(paths: paths), metadata: provider)
+        let saved = try await service.select(root, progress: { await progress.append($0) })
+        XCTAssertEqual(saved.scan.tracks.map(\.relativePath), paths)
+        for path in paths { XCTAssertEqual(saved.indexedMetadata?[path]?.title, path) }
+        let peak = await provider.peak
+        XCTAssertEqual(peak, 4)
+        let events = await progress.events
+        XCTAssertEqual(events.first, .enumerating)
+        XCTAssertEqual(events.last, .saving)
+        let completed = events.compactMap { event -> Int? in
+            if case .metadata(let count, let total) = event { XCTAssertEqual(total, paths.count); return count }
+            return nil
+        }
+        XCTAssertEqual(completed.first, 0)
+        XCTAssertEqual(completed.last, paths.count)
+        XCTAssertEqual(completed, completed.sorted())
+    }
+
+    func testCancellingParallelScanStopsWorkersAndPreservesIndexAndScope() async throws {
+        let root = try directory()
+        let store = SQLiteLibraryIndex(fileURL: root.appending(path: "index.sqlite"))
+        let original = try await store.replace(indexFixture())
+        let provider = ParallelTestMetadata(slow: true)
+        let access = IndexTestAccess(root: root)
+        let service = IndexedLibraryService(index: store, access: access, scanner: IndexTestScanner(paths: (0..<12).map { "sample-\($0).flac" }), metadata: provider)
+        let task = Task { try await service.select(root) }
+        await provider.waitForFourWorkers()
+        task.cancel()
+        do { _ = try await task.value; XCTFail("Cancelled group must not publish") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        let active = await provider.active
+        XCTAssertEqual(active, 0)
+        XCTAssertEqual(access.stops, 1)
+        let saved = try requireIndexed(try await store.load())
+        XCTAssertEqual(saved.indexRevision, original.indexRevision)
+        XCTAssertEqual(saved.scan.tracks, original.scan.tracks)
+    }
+
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -92,6 +135,31 @@ final class IndexedLibraryServiceTests: XCTestCase {
         let retained = try requireIndexed(try await store.load())
         XCTAssertEqual(retained.indexRevision, original.indexRevision)
         XCTAssertEqual(access.stops, 0)
+    }
+}
+
+private actor RecordedScanProgress {
+    private(set) var events: [LibraryScanProgress] = []
+    func append(_ progress: LibraryScanProgress) { events.append(progress) }
+}
+
+private actor ParallelTestMetadata: TrackMetadataProviding {
+    let slow: Bool
+    private(set) var active = 0
+    private(set) var peak = 0
+    private var waiter: CheckedContinuation<Void, Never>?
+    init(slow: Bool = false) { self.slow = slow }
+    func metadata(for track: LibraryTrack, bookmark: Data) async throws -> TrackMetadata {
+        active += 1
+        peak = max(peak, active)
+        if active == 4 { waiter?.resume(); waiter = nil }
+        defer { active -= 1 }
+        try await Task.sleep(for: slow ? .seconds(10) : .milliseconds(track.relativePath == "sample-0.flac" ? 60 : 20))
+        return TrackMetadata(title: track.relativePath)
+    }
+    func waitForFourWorkers() async {
+        if active >= 4 { return }
+        await withCheckedContinuation { waiter = $0 }
     }
 }
 

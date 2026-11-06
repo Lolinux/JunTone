@@ -15,7 +15,7 @@ actor IndexedLibraryService: LibraryFolderServing {
         self.metadata = metadata
     }
 
-    func restore() async throws -> LibraryFolderSummary? {
+    func restore(progress: LibraryProgressHandler? = nil) async throws -> LibraryFolderSummary? {
         if var saved = try await index.load() {
             guard let bookmark = saved.bookmarkData else { throw LibraryIndexError.invalidRecord }
             let resolved = try resolve(bookmark)
@@ -37,39 +37,68 @@ actor IndexedLibraryService: LibraryFolderServing {
         catch { throw LibraryFolderError.bookmarkUnreadable }
         guard let bookmark else { return nil }
         let resolved = try resolve(bookmark)
-        return try await build(resolved.url, bookmark: resolved.isStale ? nil : bookmark)
+        return try await build(resolved.url, bookmark: resolved.isStale ? nil : bookmark, progress: progress)
     }
 
-    func select(_ url: URL) async throws -> LibraryFolderSummary { try await build(url, bookmark: nil) }
+    func select(_ url: URL, progress: LibraryProgressHandler? = nil) async throws -> LibraryFolderSummary { try await build(url, bookmark: nil, progress: progress) }
 
-    func rescan() async throws -> LibraryFolderSummary? {
-        guard let saved = try await index.load(), let bookmark = saved.bookmarkData else { return try await restore() }
+    func rescan(progress: LibraryProgressHandler? = nil) async throws -> LibraryFolderSummary? {
+        guard let saved = try await index.load(), let bookmark = saved.bookmarkData else { return try await restore(progress: progress) }
         let resolved = try resolve(bookmark)
-        return try await build(resolved.url, bookmark: resolved.isStale ? nil : bookmark)
+        return try await build(resolved.url, bookmark: resolved.isStale ? nil : bookmark, progress: progress)
     }
 
-    private func build(_ url: URL, bookmark: Data?) async throws -> LibraryFolderSummary {
+    private func build(_ url: URL, bookmark: Data?, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary {
+        let started = ContinuousClock.now
         try acquire(url)
         defer { access.stopAccess(to: url) }
+        await progress?(.enumerating)
         let scan = try await scanner.scan(url)
         guard scan.skippedItemCount == 0 else { throw LibraryIndexError.incompleteScan }
         let bookmarkData: Data
         do { bookmarkData = try bookmark ?? access.createBookmark(for: url) }
         catch { throw LibraryFolderError.authorizationInvalid }
         await metadata.invalidateCache()
-        var values: [String: TrackMetadata] = [:]
-        for track in scan.tracks {
-            try Task.checkCancellation()
-            do {
-                values[track.id] = try await metadata.metadata(for: track, bookmark: bookmarkData)
-            } catch {
-                if error is CancellationError { throw error }
-                values[track.id] = TrackMetadata(hasReadWarning: true)
-                AppLog.metadata.warning("Index uses fallback for an unreadable track")
+        let provider = metadata
+        let tracks = scan.tracks
+        await progress?(.metadata(completed: 0, total: tracks.count))
+        let values = try await withThrowingTaskGroup(of: (String, TrackMetadata).self) { group in
+            var next = 0
+            var values: [String: TrackMetadata] = [:]
+            for track in tracks.prefix(4) {
+                group.addTask { try await Self.read(track, bookmark: bookmarkData, provider: provider) }
+                next += 1
             }
+            while let (path, value) = try await group.next() {
+                try Task.checkCancellation()
+                values[path] = value
+                if values.count % 5 == 0 || values.count == tracks.count {
+                    await progress?(.metadata(completed: values.count, total: tracks.count))
+                }
+                if next < tracks.count {
+                    let track = tracks[next]
+                    group.addTask { try await Self.read(track, bookmark: bookmarkData, provider: provider) }
+                    next += 1
+                }
+            }
+            return values
         }
         try Task.checkCancellation()
-        return try await index.replace(LibraryFolderSummary(name: url.lastPathComponent, scan: scan, bookmarkData: bookmarkData, indexedMetadata: values))
+        await progress?(.saving)
+        let saved = try await index.replace(LibraryFolderSummary(name: url.lastPathComponent, scan: scan, bookmarkData: bookmarkData, indexedMetadata: values))
+        let elapsed = started.duration(to: ContinuousClock.now)
+        AppLog.library.info("Library scan and save completed: count=\(tracks.count) elapsed=\(String(describing: elapsed), privacy: .public)")
+        return saved
+    }
+
+    nonisolated private static func read(_ track: LibraryTrack, bookmark: Data, provider: any TrackMetadataProviding) async throws -> (String, TrackMetadata) {
+        try Task.checkCancellation()
+        do { return (track.id, try await provider.metadata(for: track, bookmark: bookmark)) }
+        catch {
+            if error is CancellationError { throw error }
+            AppLog.metadata.warning("Index uses fallback for an unreadable track")
+            return (track.id, TrackMetadata(hasReadWarning: true))
+        }
     }
 
     private func resolve(_ bookmark: Data) throws -> ResolvedFolder {

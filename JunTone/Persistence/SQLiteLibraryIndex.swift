@@ -72,7 +72,8 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                     try check(sqlite3_step(row), expected: SQLITE_DONE, database)
                 }
                 try execute("DELETE FROM tracks", database)
-                try statement("INSERT INTO tracks(relative_path, title, display_title, artist, album, artwork, warning, position) VALUES(?, ?, ?, ?, ?, ?, ?, ?)", database) { row in
+                var keys: [String: RomanizedSearchKey] = [:]
+                try statement("INSERT INTO tracks(relative_path, title, display_title, artist, album, artwork, warning, position, title_pinyin, title_initials, artist_pinyin, artist_initials) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", database) { row in
                     for (position, track) in summary.scan.tracks.enumerated() {
                         try Task.checkCancellation()
                         guard validPath(track.relativePath) else { throw LibraryIndexError.invalidRecord }
@@ -87,6 +88,12 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         try bind(value.artwork, to: 6, row, database)
                         try check(sqlite3_bind_int(row, 7, value.hasReadWarning ? 1 : 0), database)
                         try check(sqlite3_bind_int64(row, 8, Int64(position)), database)
+                        let title = searchKey(value.displayTitle(for: track), cache: &keys)
+                        let artist = searchKey(value.displayArtist, cache: &keys)
+                        try bind(title.full, to: 9, row, database)
+                        try bind(title.initials, to: 10, row, database)
+                        try bind(artist.full, to: 11, row, database)
+                        try bind(artist.initials, to: 12, row, database)
                         try check(sqlite3_step(row), expected: SQLITE_DONE, database)
                     }
                 }
@@ -106,12 +113,15 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 SELECT relative_path FROM tracks
                 WHERE EXISTS(SELECT 1 FROM library_root WHERE id=1 AND revision=?)
                 AND (instr(lower(display_title), lower(?)) > 0
-                  OR instr(lower(coalesce(artist, '未知艺术家')), lower(?)) > 0)
+                  OR instr(lower(coalesce(artist, '未知艺术家')), lower(?)) > 0
+                  OR (?4 <> '' AND (instr(title_pinyin, ?4) > 0 OR instr(title_initials, ?4) > 0
+                    OR instr(artist_pinyin, ?4) > 0 OR instr(artist_initials, ?4) > 0)))
                 ORDER BY position
                 """, database) { row in
                 try bind(revision, to: 1, row, database)
                 try bind(query, to: 2, row, database)
                 try bind(query, to: 3, row, database)
+                try bind(RomanizedSearchKey.query(query), to: 4, row, database)
                 var result: [LibraryTrack] = []
                 while true {
                     try Task.checkCancellation()
@@ -141,15 +151,60 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
             try check(sqlite3_step(row), expected: SQLITE_ROW, database)
             return sqlite3_column_int(row, 0)
         }
-        guard version <= 1 else { throw LibraryIndexError.unsupportedVersion }
+        guard version <= 2 else { throw LibraryIndexError.unsupportedVersion }
         if version == 0 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
                 try execute("CREATE TABLE library_root(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, bookmark BLOB NOT NULL, revision TEXT NOT NULL)", database)
-                try execute("CREATE TABLE tracks(relative_path TEXT PRIMARY KEY, title TEXT, display_title TEXT NOT NULL, artist TEXT, album TEXT, artwork BLOB, warning INTEGER NOT NULL, position INTEGER NOT NULL)", database)
-                try execute("PRAGMA user_version=1", database)
+                try execute("CREATE TABLE tracks(relative_path TEXT PRIMARY KEY, title TEXT, display_title TEXT NOT NULL, artist TEXT, album TEXT, artwork BLOB, warning INTEGER NOT NULL, position INTEGER NOT NULL, title_pinyin TEXT NOT NULL, title_initials TEXT NOT NULL, artist_pinyin TEXT NOT NULL, artist_initials TEXT NOT NULL)", database)
+                try execute("PRAGMA user_version=2", database)
             }
+        } else if version == 1 {
+            try migrateSearchKeys(database)
         }
         return try body(database)
+    }
+
+    private func searchKey(_ text: String, cache: inout [String: RomanizedSearchKey]) -> RomanizedSearchKey {
+        if let key = cache[text] { return key }
+        let key = RomanizedSearchKey(text)
+        cache[text] = key
+        return key
+    }
+
+    private func migrateSearchKeys(_ database: OpaquePointer) throws {
+        try transaction(database, begin: "BEGIN IMMEDIATE") {
+            for column in ["title_pinyin", "title_initials", "artist_pinyin", "artist_initials"] {
+                try execute("ALTER TABLE tracks ADD COLUMN \(column) TEXT NOT NULL DEFAULT ''", database)
+            }
+            var fields: [(String, String, String)] = []
+            try statement("SELECT relative_path, display_title, coalesce(artist, '未知艺术家') FROM tracks", database) { row in
+                while true {
+                    try Task.checkCancellation()
+                    let status = sqlite3_step(row)
+                    if status == SQLITE_DONE { break }
+                    guard status == SQLITE_ROW, let path = text(row, 0), let title = text(row, 1), let artist = text(row, 2) else { throw failure(database) }
+                    fields.append((path, title, artist))
+                }
+            }
+            var keys: [String: RomanizedSearchKey] = [:]
+            try statement("UPDATE tracks SET title_pinyin=?, title_initials=?, artist_pinyin=?, artist_initials=? WHERE relative_path=?", database) { row in
+                for (path, title, artist) in fields {
+                    try Task.checkCancellation()
+                    let titleKey = searchKey(title, cache: &keys)
+                    let artistKey = searchKey(artist, cache: &keys)
+                    try check(sqlite3_reset(row), database)
+                    try check(sqlite3_clear_bindings(row), database)
+                    try bind(titleKey.full, to: 1, row, database)
+                    try bind(titleKey.initials, to: 2, row, database)
+                    try bind(artistKey.full, to: 3, row, database)
+                    try bind(artistKey.initials, to: 4, row, database)
+                    try bind(path, to: 5, row, database)
+                    try check(sqlite3_step(row), expected: SQLITE_DONE, database)
+                }
+            }
+            try Task.checkCancellation()
+            try execute("PRAGMA user_version=2", database)
+        }
     }
 
     private func transaction<T>(_ database: OpaquePointer, begin: String, _ body: () throws -> T) throws -> T {

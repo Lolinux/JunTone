@@ -180,3 +180,11 @@ AVAudioPlayer 已通过 NativeAudioEngine actor 接入真实沙盒应用；授�
 Apple 说明 [App Sandbox 依赖代码签名](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Introduction/Introduction.html)，并建议谨慎处理[签名代码的原地更新](https://developer.apple.com/documentation/security/updating-mac-software)。这些支持隔离测试与正常产物的决定，但不能仅凭文档断言此次系统拒绝的唯一原因；原日志未保留具体系统错误码，对照重签也未稳定复现同一失败。当前修复已证实的构建隔离缺陷，并补充不含路径的分阶段诊断。
 
 测试现使用独立目录和 Bundle ID，实际核对正常应用权限没有测试临时例外，测试宿主才包含 XCTest 权限。70 项测试结束后正常应用的二进制/签名/Info.plist 和生产索引保持不变；原 FLAC 的重新选择、播放、测试后访问与完整重启另做沙盒 UI 验证，见 [VALIDATION.md](VALIDATION.md)。
+
+## 后续实测补充：0.0.8 拼音检索与扫描优化（2026-11-06）
+
+采用 Foundation 的 [StringTransform.mandarinToLatin / stripDiacritics](https://developer.apple.com/documentation/foundation/stringtransform) 生成汉字的拉丁转写，再折叠音调/大小写并生成首字母。写入或迁移时生成，查询只匹配已保存字段；同一批次复用重复艺术家的转换结果。遵循系统默认读音，不声称覆盖所有多音字或拼写纠错。
+
+扫描使用系统 Swift [ThrowingTaskGroup](https://developer.apple.com/documentation/swift/throwingtaskgroup)，只维持最多 4 个子任务，取消经结构化并发传递。原始顺序不依赖任务完成顺序。图片内容摘要来自系统 CryptoKit，重复封面复用处理后的缩略图；输入上限、缓存项数与字节上限均保留。
+
+真实曲库现为用户当前选择的 175 首 FLAC。从旧数据库迁移后，原字段摘要完全一致，拼音字段 175 条可用；GUI 确认首字母、全拼、艺术家拼音、重启检索、零结果布局和结果播放。单机热缓存下，同口径点击到完成日志约由 1.70 秒缩短至 0.50 秒；新服务内部两次为约 0.408 / 0.285 秒。这是本次样本观察，不能作为冷磁盘或其他规模的性能保证。完整记录见 [VALIDATION.md](VALIDATION.md)。

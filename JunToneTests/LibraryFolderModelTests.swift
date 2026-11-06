@@ -3,6 +3,23 @@ import XCTest
 
 @MainActor
 final class LibraryFolderModelTests: XCTestCase {
+    func testCancelledScanCannotPublishLateProgress() async throws {
+        let service = ControlledFolderService()
+        let model = LibraryFolderModel(service: service)
+        model.restore()
+        await service.waitForRestore()
+        XCTAssertEqual(model.scanProgress, .metadata(completed: 1, total: 100))
+        model.cancel()
+        await service.reportLateProgress()
+        XCTAssertNil(model.scanProgress)
+        XCTAssertFalse(model.isWorking)
+        await service.completeRestore()
+        await service.waitForCompletion()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertNil(model.scanProgress)
+        XCTAssertNil(model.summary)
+    }
+
     func testCancelledTaskCannotPublishLateResult() async throws {
         let service = ControlledFolderService()
         let model = LibraryFolderModel(service: service)
@@ -56,8 +73,11 @@ private actor ControlledFolderService: LibraryFolderServing {
     private var startWaiter: CheckedContinuation<Void, Never>?
     private var finishWaiter: CheckedContinuation<Void, Never>?
     private var completed = false
+    private var progress: LibraryProgressHandler?
 
-    func restore() async throws -> LibraryFolderSummary? {
+    func restore(progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary? {
+        self.progress = progress
+        await progress?(.metadata(completed: 1, total: 100))
         let result = await withCheckedContinuation { continuation in
             pending = continuation
             startWaiter?.resume()
@@ -69,7 +89,9 @@ private actor ControlledFolderService: LibraryFolderServing {
         return result
     }
 
-    func select(_ url: URL) async throws -> LibraryFolderSummary {
+    func reportLateProgress() async { await progress?(.metadata(completed: 99, total: 100)) }
+
+    func select(_ url: URL, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary {
         LibraryFolderSummary(name: url.lastPathComponent, scan: FolderScanResult(flacCount: 1, skippedItemCount: 0))
     }
 
@@ -90,6 +112,6 @@ private actor ControlledFolderService: LibraryFolderServing {
 }
 
 private struct FailingFolderService: LibraryFolderServing {
-    func restore() async throws -> LibraryFolderSummary? { throw LibraryFolderError.authorizationInvalid }
-    func select(_ url: URL) async throws -> LibraryFolderSummary { throw LibraryFolderError.authorizationInvalid }
+    func restore(progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary? { throw LibraryFolderError.authorizationInvalid }
+    func select(_ url: URL, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary { throw LibraryFolderError.authorizationInvalid }
 }

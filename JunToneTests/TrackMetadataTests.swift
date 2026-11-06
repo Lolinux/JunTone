@@ -4,6 +4,32 @@ import XCTest
 @testable import JunTone
 
 final class TrackMetadataTests: XCTestCase {
+    func testIdenticalEmbeddedArtReusesThumbnailButChangedContentDoesNot() {
+        var cache = ArtworkThumbnailCache()
+        var conversions = 0
+        let convert: (Data) -> Data? = { data in conversions += 1; return data }
+        XCTAssertEqual(cache.image(from: Data([1]), make: convert), Data([1]))
+        XCTAssertEqual(cache.image(from: Data([1]), make: convert), Data([1]))
+        XCTAssertEqual(conversions, 1)
+        XCTAssertEqual(cache.image(from: Data([2]), make: convert), Data([2]))
+        XCTAssertEqual(conversions, 2)
+    }
+
+    func testThumbnailCacheHonorsBudgetAndRejectsUnboundedInput() {
+        var cache = ArtworkThumbnailCache(maximumEntries: 1, maximumBytes: 2)
+        var conversions = 0
+        let convert: (Data) -> Data? = { data in conversions += 1; return data }
+        _ = cache.image(from: Data([1]), make: convert)
+        _ = cache.image(from: Data([2]), make: convert)
+        _ = cache.image(from: Data([1]), make: convert)
+        XCTAssertEqual(conversions, 3)
+        _ = cache.image(from: Data([3, 3, 3]), make: convert)
+        _ = cache.image(from: Data([3, 3, 3]), make: convert)
+        XCTAssertEqual(conversions, 5, "Oversized output must not be retained")
+        XCTAssertNil(cache.image(from: Data(count: 16 * 1024 * 1024 + 1), make: convert))
+        XCTAssertEqual(conversions, 5, "Unbounded input must not be hashed or decoded")
+    }
+
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

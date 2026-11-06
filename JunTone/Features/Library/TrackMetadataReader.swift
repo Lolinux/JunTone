@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -34,6 +35,7 @@ protocol TrackMetadataReading: Sendable {
 }
 
 actor NativeTrackMetadataReader: TrackMetadataReading {
+    private var thumbnails = ArtworkThumbnailCache()
     func read(_ file: ScopedAudioFile) async throws -> TrackMetadata {
         defer { withExtendedLifetime(file) {} }
         try Task.checkCancellation()
@@ -67,7 +69,7 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
                 case "ARTWORK", "METADATA_BLOCK_PICTURE":
                     guard artwork == nil else { continue }
                     if let data = try await item.load(.dataValue) {
-                        artwork = ArtworkThumbnail.make(from: data)
+                        artwork = thumbnails.image(from: data)
                         if artwork == nil { warning = true }
                     }
                 default: break
@@ -80,6 +82,36 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
         try Task.checkCancellation()
         if warning { AppLog.metadata.warning("Some embedded metadata could not be read") }
         return TrackMetadata(title: title, artist: artist, album: album, artwork: artwork, hasReadWarning: warning)
+    }
+}
+
+/// Albums commonly embed identical covers in every file. Hash only bounded input;
+/// retain thumbnails, never the original image or a filename.
+struct ArtworkThumbnailCache {
+    private var entries: [SHA256.Digest: Data] = [:]
+    private var bytes = 0
+    let maximumEntries: Int
+    let maximumBytes: Int
+
+    init(maximumEntries: Int = 64, maximumBytes: Int = 8 * 1024 * 1024) {
+        self.maximumEntries = max(1, maximumEntries)
+        self.maximumBytes = max(1, maximumBytes)
+    }
+
+    mutating func image(from data: Data, make: (Data) -> Data? = ArtworkThumbnail.make) -> Data? {
+        guard !data.isEmpty, data.count <= 16 * 1024 * 1024 else { return nil }
+        let key = SHA256.hash(data: data)
+        if let cached = entries[key] { return cached }
+        guard let image = make(data) else { return nil }
+        guard image.count <= maximumBytes else { return image }
+        // A small generation cache avoids retaining album originals or an unbounded key set.
+        if entries.count >= maximumEntries || bytes + image.count > maximumBytes {
+            entries.removeAll(keepingCapacity: true)
+            bytes = 0
+        }
+        entries[key] = image
+        bytes += image.count
+        return image
     }
 }
 

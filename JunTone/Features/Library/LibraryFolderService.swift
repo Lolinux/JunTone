@@ -9,14 +9,33 @@ struct LibraryFolderSummary: Equatable, Sendable {
     var restoredFromIndex = false
 }
 
+enum LibraryScanProgress: Equatable, Sendable {
+    case enumerating
+    case metadata(completed: Int, total: Int)
+    case saving
+
+    var caption: String {
+        switch self {
+        case .enumerating: "正在查找 FLAC 文件…"
+        case .metadata(let completed, let total): "读取歌曲信息 \(completed) / \(total)"
+        case .saving: "正在保存曲库…"
+        }
+    }
+}
+
+typealias LibraryProgressHandler = @Sendable (LibraryScanProgress) async -> Void
+
 protocol LibraryFolderServing: Sendable {
-    func restore() async throws -> LibraryFolderSummary?
-    func select(_ url: URL) async throws -> LibraryFolderSummary
-    func rescan() async throws -> LibraryFolderSummary?
+    func restore(progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary?
+    func select(_ url: URL, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary
+    func rescan(progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary?
 }
 
 extension LibraryFolderServing {
-    func rescan() async throws -> LibraryFolderSummary? { try await restore() }
+    func restore() async throws -> LibraryFolderSummary? { try await restore(progress: nil) }
+    func select(_ url: URL) async throws -> LibraryFolderSummary { try await select(url, progress: nil) }
+    func rescan() async throws -> LibraryFolderSummary? { try await rescan(progress: nil) }
+    func rescan(progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary? { try await restore(progress: progress) }
 }
 
 actor LibraryFolderService: LibraryFolderServing {
@@ -34,7 +53,7 @@ actor LibraryFolderService: LibraryFolderServing {
         self.scanner = scanner
     }
 
-    func restore() async throws -> LibraryFolderSummary? {
+    func restore(progress: LibraryProgressHandler? = nil) async throws -> LibraryFolderSummary? {
         let data: Data?
         do { data = try store.load() }
         catch { throw LibraryFolderError.bookmarkUnreadable }
@@ -43,18 +62,19 @@ actor LibraryFolderService: LibraryFolderServing {
         let resolved: ResolvedFolder
         do { resolved = try access.resolveBookmark(data) }
         catch { throw LibraryFolderError.authorizationInvalid }
-        return try await scanAndSave(resolved.url, saveBookmark: resolved.isStale, existingBookmark: data)
+        return try await scanAndSave(resolved.url, saveBookmark: resolved.isStale, existingBookmark: data, progress: progress)
     }
 
-    func select(_ url: URL) async throws -> LibraryFolderSummary {
-        try await scanAndSave(url, saveBookmark: true)
+    func select(_ url: URL, progress: LibraryProgressHandler? = nil) async throws -> LibraryFolderSummary {
+        try await scanAndSave(url, saveBookmark: true, progress: progress)
     }
 
-    private func scanAndSave(_ url: URL, saveBookmark: Bool, existingBookmark: Data? = nil) async throws -> LibraryFolderSummary {
+    private func scanAndSave(_ url: URL, saveBookmark: Bool, existingBookmark: Data? = nil, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary {
         try Task.checkCancellation()
         guard access.startAccess(to: url) else { throw LibraryFolderError.authorizationInvalid }
         defer { access.stopAccess(to: url) }
 
+        await progress?(.enumerating)
         let scan = try await scanner.scan(url)
         try Task.checkCancellation()
         var bookmarkData = existingBookmark

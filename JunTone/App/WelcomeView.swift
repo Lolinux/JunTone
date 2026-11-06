@@ -43,6 +43,16 @@ struct WelcomeView: View {
                 }.disabled(library.isWorking)
             }.padding(20)
 
+            if let progress = library.scanProgress {
+                HStack(spacing: 12) {
+                    Text(progress.caption).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    if case .metadata(let completed, let total) = progress {
+                        ProgressView(value: Double(completed), total: Double(max(1, total)))
+                            .frame(maxWidth: 240)
+                    }
+                }
+                .padding(.horizontal, 20).padding(.bottom, 12)
+            }
             if let error = library.errorMessage {
                 Text(error).foregroundStyle(.red).padding(.horizontal, 20)
             }
@@ -62,9 +72,9 @@ struct WelcomeView: View {
             }
             if let summary = library.summary {
                 HStack {
-                    TextField("搜索标题或艺术家", text: $search.query)
+                    TextField("搜索标题、艺术家或拼音", text: $search.query)
                         .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("搜索标题或艺术家")
+                        .accessibilityLabel("搜索标题、艺术家或拼音")
                     if !search.query.isEmpty { Button("清除搜索") { search.query = "" } }
                     Text(search.isSearching ? "搜索中…" : "\(search.results.count) / \(summary.scan.flacCount) 首")
                         .foregroundStyle(.secondary).monospacedDigit()
@@ -78,52 +88,56 @@ struct WelcomeView: View {
                 Text(error).foregroundStyle(.red).padding(.horizontal, 20)
             }
             Divider()
-            if let summary = library.summary, !summary.scan.tracks.isEmpty {
-                if search.results.isEmpty {
-                    ContentUnavailableView(search.isSearching ? "正在搜索…" : "没有匹配的歌曲", systemImage: "magnifyingglass", description: Text("尝试歌曲标题或艺术家名称，或清除搜索。"))
-                } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(search.results) { track in
-                            let information = metadata.value(for: track)
-                            Button {
-                                if let bookmark = summary.bookmarkData {
-                                    playback.play(track, in: summary.scan.tracks, bookmark: bookmark)
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    AlbumArtwork(data: information.artwork, size: 40)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(information.displayTitle(for: track)).lineLimit(1)
-                                        Text(information.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Group {
+                if let summary = library.summary, !summary.scan.tracks.isEmpty {
+                    if search.results.isEmpty {
+                        ContentUnavailableView(search.isSearching ? "正在搜索…" : "没有匹配的歌曲", systemImage: "magnifyingglass", description: Text("支持中文、拼音和首字母，或清除搜索。"))
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(search.results) { track in
+                                    let information = metadata.value(for: track)
+                                    Button {
+                                        if let bookmark = summary.bookmarkData {
+                                            playback.play(track, in: summary.scan.tracks, bookmark: bookmark)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            AlbumArtwork(data: information.artwork, size: 40)
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(information.displayTitle(for: track)).lineLimit(1)
+                                                Text(information.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text(information.displayAlbum).foregroundStyle(.secondary).lineLimit(1)
+                                                .frame(width: 160, alignment: .leading)
+                                        }
+                                        .padding(12)
+                                        .contentShape(Rectangle())
+                                        .background(playback.selectedTrack == track ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
                                     }
-                                    Spacer()
-                                    Text(information.displayAlbum).foregroundStyle(.secondary).lineLimit(1)
-                                        .frame(width: 160, alignment: .leading)
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(information.displayTitle(for: track))，艺术家：\(information.displayArtist)，专辑：\(information.displayAlbum)")
+                                    .accessibilityValue(information.artwork == nil ? "暂无封面" : "封面已载入")
+                                    .disabled(library.isWorking || summary.bookmarkData == nil)
                                 }
-                                .padding(12)
-                                .contentShape(Rectangle())
-                                .background(playback.selectedTrack == track ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(information.displayTitle(for: track))，艺术家：\(information.displayArtist)，专辑：\(information.displayAlbum)")
-                            .accessibilityValue(information.artwork == nil ? "暂无封面" : "封面已载入")
-                            .disabled(library.isWorking || summary.bookmarkData == nil)
+                            }.padding(12)
                         }
-                    }.padding(12)
+                    }
+                } else {
+                    ContentUnavailableView(
+                        library.summary == nil ? "添加音乐文件夹" : "没有找到 FLAC 文件",
+                        systemImage: "music.note",
+                        description: Text("选择本地音乐目录后，点击曲目开始播放。")
+                    )
                 }
-                }
-            } else {
-                ContentUnavailableView(
-                    library.summary == nil ? "添加音乐文件夹" : "没有找到 FLAC 文件",
-                    systemImage: "music.note",
-                    description: Text("选择本地音乐目录后，点击曲目开始播放。")
-                )
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata())
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
         .task { library.restoreIfNeeded() }
         .onChange(of: library.summary?.bookmarkData) {
             playback.reset()

@@ -17,6 +17,10 @@ final class LibrarySearchModel {
     deinit { task?.cancel() }
 
     func configure(_ summary: LibraryFolderSummary?) {
+        // Rows from another revision/root must never be clickable in the new context.
+        if self.summary?.indexRevision != summary?.indexRevision || self.summary?.bookmarkData != summary?.bookmarkData {
+            results = []
+        }
         self.summary = summary
         schedule()
     }
@@ -31,7 +35,6 @@ final class LibrarySearchModel {
         guard let summary else { results = []; isSearching = false; return }
         if searchText.isEmpty { results = summary.scan.tracks; isSearching = false; return }
         guard let revision = summary.indexRevision else { results = []; isSearching = false; return }
-        results = []
         isSearching = true
         task = Task { [weak self, index] in
             do {

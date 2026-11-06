@@ -3,6 +3,22 @@ import XCTest
 
 @MainActor
 final class LibrarySearchModelTests: XCTestCase {
+    func testTypingRetainsRowsWhileDebouncingButNewLibraryClearsThem() async throws {
+        let index = ControlledSearchIndex()
+        let model = LibrarySearchModel(index: index)
+        model.configure(summary())
+        model.query = "slow"
+        await index.waitForSlowQuery()
+        XCTAssertTrue(model.isSearching)
+        XCTAssertEqual(model.results, summary().scan.tracks)
+        model.configure(summary("new"))
+        XCTAssertTrue(model.results.isEmpty)
+        try await settle(model)
+        await index.finishSlowQuery()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(model.results.map(\.relativePath), ["new-context.flac"])
+    }
+
     private func summary(_ revision: String = "old") -> LibraryFolderSummary {
         var value = indexFixture()
         value.indexRevision = revision

@@ -9,6 +9,7 @@ final class LibraryFolderModel {
     private(set) var errorMessage: String?
     private(set) var statusMessage: String?
     private(set) var revision = 0
+    private(set) var scanProgress: LibraryScanProgress?
 
     @ObservationIgnored private let service: any LibraryFolderServing
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -42,6 +43,7 @@ final class LibraryFolderModel {
         task = nil
         requestID = UUID()
         isWorking = false
+        scanProgress = nil
         statusMessage = "已取消扫描。"
     }
 
@@ -63,25 +65,31 @@ final class LibraryFolderModel {
         isWorking = true
         errorMessage = nil
         statusMessage = nil
+        scanProgress = nil
 
         task = Task { [weak self, service] in
+            let progress: LibraryProgressHandler = { [weak self] value in
+                await self?.updateProgress(value, requestID: id)
+            }
             do {
                 let result: LibraryFolderSummary?
                 switch action {
-                case .restore: result = try await service.restore()
-                case .select(let url): result = try await service.select(url)
-                case .rescan: result = try await service.rescan()
+                case .restore: result = try await service.restore(progress: progress)
+                case .select(let url): result = try await service.select(url, progress: progress)
+                case .rescan: result = try await service.rescan(progress: progress)
                 }
                 try Task.checkCancellation()
                 guard let self, self.requestID == id else { return }
                 self.summary = result
                 self.revision &+= 1
                 self.isWorking = false
+                self.scanProgress = nil
                 self.task = nil
                 AppLog.library.info("Folder access and enumeration completed")
             } catch {
                 guard let self, self.requestID == id else { return }
                 self.isWorking = false
+                self.scanProgress = nil
                 self.task = nil
                 if error is CancellationError {
                     self.statusMessage = "已取消扫描。"
@@ -92,5 +100,10 @@ final class LibraryFolderModel {
                 }
             }
         }
+    }
+
+    private func updateProgress(_ value: LibraryScanProgress, requestID: UUID) {
+        guard self.requestID == requestID, isWorking else { return }
+        scanProgress = value
     }
 }
