@@ -1,28 +1,20 @@
 import SwiftUI
 
-/// Observes frequent progress/timer changes here, keeping the library list stable.
+/// Observes progress here, keeping the library list stable.
 struct LibraryImportStatusView: View {
     let model: LibraryFolderModel
 
     var body: some View {
         if let activity = model.activity {
-            if model.isWorking {
-                TimelineView(.periodic(from: activity.startedAt, by: 1)) { context in
-                    card(activity, now: context.date)
-                }
-            } else {
-                card(activity, now: activity.finishedAt ?? Date())
-            }
+            card(activity)
         }
     }
 
-    private func card(_ activity: LibraryImportActivity, now: Date) -> some View {
+    private func card(_ activity: LibraryImportActivity) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Text(activity.title).font(.headline)
                 Spacer()
-                Text(activity.elapsedDescription(at: now))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 if model.isWorking {
                     Button(model.isCancelling ? "正在取消…" : "取消导入") { model.cancel() }
                         .disabled(!model.canCancel)

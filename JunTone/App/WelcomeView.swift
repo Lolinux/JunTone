@@ -22,7 +22,7 @@ struct WelcomeView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("钧天 · JunTone").font(.title2.weight(.medium))
                     if let summary = library.summary {
-                        Text("\(summary.name) · \(summary.scan.flacCount) 个 FLAC 文件")
+                        Text(summary.name)
                             .foregroundStyle(.secondary).lineLimit(1)
                     } else {
                         Text("你的音乐，由你定义。").foregroundStyle(.secondary)
@@ -60,8 +60,16 @@ struct WelcomeView: View {
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("搜索标题、艺术家或拼音")
                     if !search.query.isEmpty { Button("清除搜索") { search.query = "" } }
-                    Text(search.isSearching ? "搜索中…" : "\(search.results.count) / \(summary.scan.flacCount) 首")
-                        .foregroundStyle(.secondary).monospacedDigit()
+                    Group {
+                        if search.isSearching {
+                            Text("搜索中…")
+                        } else if search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("共 \(summary.scan.flacCount) 首")
+                        } else {
+                            Text("\(search.results.count) / \(summary.scan.flacCount) 首")
+                        }
+                    }
+                    .foregroundStyle(.secondary).monospacedDigit()
                     Text(summary.restoredFromIndex ? "已恢复保存的曲库" : "曲库已保存")
                         .font(.caption).foregroundStyle(.secondary)
                 }

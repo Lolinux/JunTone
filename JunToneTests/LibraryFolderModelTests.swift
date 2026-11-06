@@ -28,8 +28,7 @@ final class LibraryFolderModelTests: XCTestCase {
         let model = LibraryFolderModel(service: service)
         model.select(URL(fileURLWithPath: "/test/kept"))
         try await waitForIdle(model)
-        XCTAssertEqual(model.activity?.state, .completed(1))
-        XCTAssertNotNil(model.activity?.finishedAt)
+        XCTAssertEqual(model.activity?.state, .completed)
         model.restore()
         await service.waitForRestore()
         XCTAssertEqual(model.summary?.name, "kept")
@@ -65,9 +64,8 @@ final class LibraryFolderModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
-    func testImportProgressUsesKnownTotalOnlyAndElapsedStopsOnCompletion() {
-        let start = Date(timeIntervalSince1970: 100)
-        var activity = LibraryImportActivity(operation: .select, startedAt: start, progress: .enumerating)
+    func testImportProgressUsesKnownTotalOnly() {
+        var activity = LibraryImportActivity(operation: .select, progress: .enumerating)
         XCTAssertNil(activity.fraction)
         activity.progress = .discovering(found: 1500, visited: 2000)
         XCTAssertNil(activity.fraction, "Directory discovery has no known total")
@@ -75,10 +73,6 @@ final class LibraryFolderModelTests: XCTestCase {
         XCTAssertEqual(activity.fraction, 0.25)
         activity.progress = .saving
         XCTAssertNil(activity.fraction, "Metadata completion is not a completed database save")
-        XCTAssertEqual(activity.elapsedDescription(at: start.addingTimeInterval(65)), "已用时 1:05")
-        activity.finishedAt = start.addingTimeInterval(65)
-        activity.state = .completed(10000)
-        XCTAssertEqual(activity.elapsedDescription(at: start.addingTimeInterval(1000)), "已用时 1:05")
     }
 
     func testCancelledTaskCannotPublishLateResult() async throws {

@@ -81,7 +81,7 @@ final class LibraryFolderModel {
         isWorking = true
         errorMessage = nil
         statusMessage = nil
-        activity = LibraryImportActivity(operation: action.operation, startedAt: Date(), progress: action.operation == .restore ? .restoring : .enumerating)
+        activity = LibraryImportActivity(operation: action.operation, progress: action.operation == .restore ? .restoring : .enumerating)
 
         task = Task { [weak self, service] in
             let progress: LibraryProgressHandler = { [weak self] value in
@@ -99,7 +99,7 @@ final class LibraryFolderModel {
                 self.summary = result
                 self.revision &+= 1
                 self.isWorking = false
-                self.finishActivity(.completed(result?.scan.flacCount ?? 0))
+                self.activity?.state = .completed
                 if case .restore = action { self.activity = nil }
                 self.task = nil
                 AppLog.library.info("Folder access and enumeration completed")
@@ -108,10 +108,10 @@ final class LibraryFolderModel {
                 self.isWorking = false
                 self.task = nil
                 if error is CancellationError {
-                    self.finishActivity(.cancelled)
+                    self.activity?.state = .cancelled
                     self.statusMessage = "已取消扫描。"
                 } else {
-                    self.finishActivity(.failed)
+                    self.activity?.state = .failed
                     if case .restore = action { self.summary = nil }
                     self.errorMessage = error.localizedDescription
                     AppLog.library.error("Folder access or enumeration failed")
@@ -123,10 +123,5 @@ final class LibraryFolderModel {
     private func updateProgress(_ value: LibraryScanProgress, requestID: UUID) {
         guard self.requestID == requestID, isWorking, !isCancelling else { return }
         activity?.progress = value
-    }
-
-    private func finishActivity(_ state: LibraryImportActivity.State) {
-        activity?.state = state
-        activity?.finishedAt = Date()
     }
 }
