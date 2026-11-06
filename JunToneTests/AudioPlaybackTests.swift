@@ -104,6 +104,37 @@ final class AudioPlaybackTests: XCTestCase {
         XCTAssertEqual(access.stops, 2)
     }
 
+    @MainActor
+    func testNativeCompletionDrivesRepeatAndRandomModes() async throws {
+        let root = try fixtureDirectory()
+        let first = try wave(in: root)
+        let second = root.appending(path: "second.wav")
+        try FileManager.default.copyItem(at: first, to: second)
+        let tracks = [first, second].map { LibraryTrack(relativePath: $0.lastPathComponent) }
+        func waitUntil(_ predicate: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while !predicate() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(predicate(), "Native playback mode timed out")
+        }
+        for mode in [PlaybackMode.repeatOne, .repeatAll, .shuffle] {
+            let access = RecordingAccess(root: root)
+            let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access))
+            model.mode = mode
+            model.play(tracks[1], in: tracks, bookmark: Data())
+            try await waitUntil { !model.isLoading }
+            model.seek(to: model.snapshot.duration - 0.15)
+            try await waitUntil { !model.isCommandRunning }
+            try await waitUntil {
+                model.snapshot.state == .playing && !model.isLoading && model.snapshot.position < 0.5 &&
+                model.selectedTrack == tracks[mode == .repeatOne ? 1 : 0]
+            }
+            XCTAssertEqual(model.mode, mode)
+            model.stop()
+            try await waitUntil { !model.isCommandRunning }
+            XCTAssertEqual(access.stops, 2)
+        }
+    }
+
     func testSeekClampsAndRejectsNonFiniteValues() async throws {
         let root = try fixtureDirectory()
         let engine = NativeAudioEngine(volume: 0)

@@ -2,29 +2,104 @@
 struct PlaybackQueue: Equatable, Sendable {
     private(set) var tracks: [LibraryTrack] = []
     private(set) var index: Int?
+    private(set) var mode: PlaybackMode
+    private var bag: [Int] = []
+    private var history: [Int] = []
+    private var historyIndex = 0
+    private var isInitialShuffleRound = true
+
+    init(mode: PlaybackMode = .sequential) { self.mode = mode }
 
     var current: LibraryTrack? { index.map { tracks[$0] } }
-    var hasPrevious: Bool { index.map { $0 > 0 } ?? false }
-    var hasNext: Bool { index.map { $0 + 1 < tracks.count } ?? false }
+    var hasPrevious: Bool {
+        guard let index else { return false }
+        switch mode {
+        case .shuffle: return historyIndex > 0
+        case .repeatAll: return true
+        case .sequential, .repeatOne: return index > 0
+        }
+    }
+    var hasNext: Bool {
+        guard let index else { return false }
+        switch mode {
+        case .shuffle, .repeatAll: return true
+        case .sequential, .repeatOne: return index + 1 < tracks.count
+        }
+    }
+
+    mutating func setMode(_ mode: PlaybackMode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        resetShuffle()
+    }
 
     mutating func start(_ track: LibraryTrack, in tracks: [LibraryTrack]) -> Bool {
         guard let index = tracks.firstIndex(of: track) else { return false }
         self.tracks = tracks
         self.index = index
+        resetShuffle()
         return true
     }
 
     @discardableResult
     mutating func next() -> Bool {
+        var generator = SystemRandomNumberGenerator()
+        return next(using: &generator)
+    }
+
+    @discardableResult
+    mutating func next<R: RandomNumberGenerator>(using generator: inout R) -> Bool {
         guard hasNext, let index else { return false }
-        self.index = index + 1
+        if mode == .shuffle { return shuffledNext(using: &generator) }
+        self.index = mode == .repeatAll ? (index + 1) % tracks.count : index + 1
         return true
     }
 
     @discardableResult
     mutating func previous() -> Bool {
         guard hasPrevious, let index else { return false }
-        self.index = index - 1
+        if mode == .shuffle {
+            historyIndex -= 1
+            self.index = history[historyIndex]
+        } else {
+            self.index = mode == .repeatAll ? (index + tracks.count - 1) % tracks.count : index - 1
+        }
+        return true
+    }
+
+    /// Repeat-one affects natural completion, never the manual next/previous commands.
+    mutating func advanceAfterCompletion() -> Bool {
+        if mode == .repeatOne { return index != nil }
+        return next()
+    }
+
+    private mutating func resetShuffle() {
+        bag = []
+        history = index.map { [$0] } ?? []
+        historyIndex = 0
+        isInitialShuffleRound = true
+    }
+
+    private mutating func shuffledNext<R: RandomNumberGenerator>(using generator: inout R) -> Bool {
+        guard let index else { return false }
+        if tracks.count == 1 { return true }
+        if historyIndex + 1 < history.count {
+            historyIndex += 1
+            self.index = history[historyIndex]
+            return true
+        }
+        if bag.isEmpty {
+            bag = Array(tracks.indices)
+            if isInitialShuffleRound { bag.removeAll { $0 == index }; isInitialShuffleRound = false }
+            bag.shuffle(using: &generator)
+            // A fresh round contains every track, but cannot immediately repeat the last one.
+            if bag.last == index, bag.count > 1 { bag.swapAt(0, bag.count - 1) }
+        }
+        guard let chosen = bag.popLast() else { return false }
+        self.index = chosen
+        history.append(chosen)
+        if history.count > 1024 { history.removeFirst(history.count - 1024) }
+        historyIndex = history.count - 1
         return true
     }
 }

@@ -8,6 +8,14 @@ final class PlaybackModel {
     var selectedTrack: LibraryTrack? { queue.current }
     var canPlayPrevious: Bool { queue.hasPrevious }
     var canPlayNext: Bool { queue.hasNext }
+    var mode: PlaybackMode {
+        get { queue.mode }
+        set {
+            guard queue.mode != newValue else { return }
+            queue.setMode(newValue)
+            preferences?.mode = newValue
+        }
+    }
     private(set) var snapshot = PlaybackSnapshot()
     private(set) var isLoading = false
     private(set) var isCommandRunning = false
@@ -19,15 +27,18 @@ final class PlaybackModel {
 
     @ObservationIgnored private let engine: any AudioEngine
     @ObservationIgnored private let files: any PlaybackFileProviding
+    @ObservationIgnored private let preferences: PlaybackModePreferences?
     @ObservationIgnored private var bookmark: Data?
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var commandID = UUID()
 
-    init(engine: any AudioEngine = NativeAudioEngine(), files: any PlaybackFileProviding = PlaybackFileAccess()) {
+    init(engine: any AudioEngine = NativeAudioEngine(), files: any PlaybackFileProviding = PlaybackFileAccess(), preferences: PlaybackModePreferences? = nil) {
         self.engine = engine
         self.files = files
+        self.preferences = preferences
+        queue.setMode(preferences?.mode ?? .sequential)
     }
 
     deinit { operation?.cancel(); ticker?.cancel() }
@@ -115,7 +126,7 @@ final class PlaybackModel {
     private func stop(clearSelection: Bool) {
         invalidate()
         let id = session
-        if clearSelection { queue = PlaybackQueue(); bookmark = nil }
+        if clearSelection { queue = PlaybackQueue(mode: mode); bookmark = nil }
         snapshot = PlaybackSnapshot(state: clearSelection ? .idle : .stopped, duration: clearSelection ? 0 : snapshot.duration)
         errorMessage = nil
         isCommandRunning = true
@@ -175,7 +186,9 @@ final class PlaybackModel {
                     }
                     if result.state == .ended && result.completedNaturally {
                         // Replacing the session cancels this ticker; consume completion only once.
-                        self.next()
+                        if let bookmark = self.bookmark, self.queue.advanceAfterCompletion(), let track = self.selectedTrack {
+                            self.load(track, bookmark: bookmark)
+                        }
                         return
                     }
                     if result.state == .failed { return }

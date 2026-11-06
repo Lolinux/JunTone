@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct WelcomeView: View {
     @State private var library: LibraryFolderModel
-    @State private var playback = PlaybackModel()
+    @State private var playback = PlaybackModel(preferences: PlaybackModePreferences())
     @State private var metadata: TrackMetadataModel
     @State private var search: LibrarySearchModel
     @State private var isChoosingFolder = false

@@ -5,6 +5,146 @@ import XCTest
 final class PlaybackModelTests: XCTestCase {
     private let tracks = ["one.flac", "two.flac", "three.flac"].map { LibraryTrack(relativePath: $0) }
 
+    func testRepeatOneNaturalCompletionReplaysButManualNextChangesTrack() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.mode = .repeatOne
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        for count in 2...3 {
+            await engine.complete()
+            try await waitForPlays(engine, count)
+            try await settle(model)
+            XCTAssertEqual(model.selectedTrack, tracks[0])
+            XCTAssertEqual(model.snapshot.state, .playing)
+        }
+        model.next()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        model.reset()
+        try await settle(model)
+        XCTAssertEqual(model.mode, .repeatOne)
+    }
+
+    func testListLoopWrapsAtEndAndLiveSwitchToSequentialStopsAtEnd() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.mode = .repeatAll
+        model.play(tracks[2], in: tracks, bookmark: Data())
+        try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.selectedTrack == self.tracks[0] && !model.isLoading }
+        model.previous()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        model.mode = .sequential
+        XCTAssertEqual(model.snapshot.state, .playing)
+        await engine.complete()
+        try await waitUntil { model.snapshot.state == .ended }
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        XCTAssertFalse(model.canPlayNext)
+        model.reset()
+        try await settle(model)
+    }
+
+    func testRandomCompletionAndHistoryDoNotReorderQueue() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.mode = .shuffle
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.selectedTrack != self.tracks[0] && !model.isLoading }
+        let randomlySelected = model.selectedTrack
+        model.previous()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        model.next()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, randomlySelected)
+        XCTAssertEqual(model.queue.tracks, tracks)
+        model.reset()
+        try await settle(model)
+    }
+
+    func testSwitchingAllModesDoesNotResumePausedPlaybackOrChangePosition() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[1], in: tracks, bookmark: Data())
+        try await settle(model)
+        model.togglePlayback()
+        try await settle(model)
+        model.seek(to: 40)
+        try await settle(model)
+        for mode in PlaybackMode.allCases {
+            model.mode = mode
+            XCTAssertEqual(model.selectedTrack, tracks[1])
+            XCTAssertEqual(model.snapshot.state, .paused)
+            XCTAssertEqual(model.snapshot.position, 40)
+        }
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 1)
+        model.stop()
+        try await settle(model)
+        model.mode = .repeatOne
+        XCTAssertEqual(model.snapshot.state, .stopped)
+        model.reset()
+        try await settle(model)
+    }
+
+    func testSeekingToEndDoesNotTriggerAnyPlaybackMode() async throws {
+        for mode in PlaybackMode.allCases {
+            let engine = ModelTestEngine()
+            let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+            model.mode = mode
+            model.play(tracks[0], in: tracks, bookmark: Data())
+            try await settle(model)
+            model.seek(to: 120)
+            try await settle(model)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(model.snapshot.state, .ended)
+            XCTAssertEqual(model.selectedTrack, tracks[0])
+            let plays = await engine.plays
+            XCTAssertEqual(plays, 1)
+            model.reset()
+            try await settle(model)
+        }
+    }
+
+    func testLoopingAndRandomModesDoNotRetryFailedFilesAutomatically() async throws {
+        for mode in [PlaybackMode.shuffle, .repeatOne, .repeatAll] {
+            let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles(failedPath: "one.flac"))
+            model.mode = mode
+            model.play(tracks[0], in: tracks, bookmark: Data())
+            try await settle(model)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(model.snapshot.state, .failed)
+            XCTAssertEqual(model.selectedTrack, tracks[0])
+            model.next()
+            try await settle(model)
+            XCTAssertEqual(model.snapshot.state, .playing)
+            XCTAssertNotEqual(model.selectedTrack, tracks[0])
+            model.reset()
+            try await settle(model)
+        }
+    }
+
+    func testModePreferenceRestoresWithoutQueueAndUnknownValuesFallBack() async throws {
+        let suite = "JunToneTests.Modes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = PlaybackModePreferences(defaults: defaults)
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles(), preferences: preferences)
+        XCTAssertEqual(model.mode, .sequential)
+        model.mode = .shuffle
+        let reopened = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles(), preferences: preferences)
+        XCTAssertEqual(reopened.mode, .shuffle)
+        XCTAssertNil(reopened.selectedTrack)
+        XCTAssertEqual(reopened.snapshot.state, .idle)
+        defaults.set("future-mode", forKey: "playback.mode")
+        XCTAssertEqual(preferences.mode, .sequential)
+    }
+
     func testNavigationUsesFullQueueAndStopReplayKeepsIt() async throws {
         let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
         // The UI passes the full library even when the clicked track came from search.
@@ -215,6 +355,15 @@ final class PlaybackModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(1))
         }
         XCTAssertFalse(model.isLoading || model.isCommandRunning, "Playback operation timed out")
+    }
+
+    private func waitForPlays(_ engine: ModelTestEngine, _ count: Int) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while await engine.plays < count && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let plays = await engine.plays
+        XCTAssertEqual(plays, count)
     }
 
     private func waitUntil(_ predicate: () -> Bool) async throws {

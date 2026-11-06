@@ -23,8 +23,15 @@ struct PlaybackControls: View {
             HStack {
                 Text(model.isLoading ? "正在加载…" : model.snapshot.state.rawValue)
                     .foregroundStyle(.secondary)
+                Picker("播放模式", selection: Binding(get: { model.mode }, set: { model.mode = $0 })) {
+                    ForEach(PlaybackMode.allCases) { mode in
+                        Label(mode.title, systemImage: mode.symbol).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu).fixedSize()
+                .accessibilityLabel("播放模式")
                 if let index = model.queue.index {
-                    Text("顺序播放 · \(index + 1) / \(model.queue.tracks.count)")
+                    Text("队列 \(index + 1) / \(model.queue.tracks.count)")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer()
