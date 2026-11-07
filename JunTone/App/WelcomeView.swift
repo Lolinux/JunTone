@@ -7,6 +7,7 @@ struct WelcomeView: View {
     @State private var metadata: TrackMetadataModel
     @State private var search: LibrarySearchModel
     @State private var isChoosingFolder = false
+    @FocusState private var isSearchFocused: Bool
 
     init() {
         let index = SQLiteLibraryIndex()
@@ -20,7 +21,7 @@ struct WelcomeView: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("钧天 · JunTone").font(.title2.weight(.medium))
+                    Text("音乐库").font(.title2.weight(.semibold))
                     if let summary = library.summary {
                         Text(summary.name)
                             .foregroundStyle(.secondary).lineLimit(1)
@@ -56,10 +57,31 @@ struct WelcomeView: View {
             }
             if let summary = library.summary {
                 HStack {
-                    TextField("搜索标题、艺术家或拼音", text: $search.query)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("搜索标题、艺术家或拼音")
-                    if !search.query.isEmpty { Button("清除搜索") { search.query = "" } }
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        TextField("搜索歌曲或艺术家", text: $search.query)
+                            .textFieldStyle(.plain).focused($isSearchFocused)
+                            .accessibilityLabel("搜索歌曲或艺术家")
+                            .help("支持中文、拼音和首字母搜索")
+                        if !search.query.isEmpty {
+                            Button {
+                                search.query = ""
+                                isSearchFocused = true
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain).help("清除搜索").accessibilityLabel("清除搜索")
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(isSearchFocused ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSearchFocused ? 2 : 1)
+                    }
+                    .frame(maxWidth: 320)
+                    Spacer(minLength: 16)
                     Group {
                         if search.isSearching {
                             Text("搜索中…")
@@ -70,8 +92,6 @@ struct WelcomeView: View {
                         }
                     }
                     .foregroundStyle(.secondary).monospacedDigit()
-                    Text(summary.restoredFromIndex ? "已恢复保存的曲库" : "曲库已保存")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 20).padding(.bottom, 12)
                 .disabled(summary.indexRevision == nil)
@@ -83,7 +103,7 @@ struct WelcomeView: View {
             Group {
                 if let summary = library.summary, !summary.scan.tracks.isEmpty {
                     if search.results.isEmpty {
-                        ContentUnavailableView(search.isSearching ? "正在搜索…" : "没有匹配的歌曲", systemImage: "magnifyingglass", description: Text("支持中文、拼音和首字母，或清除搜索。"))
+                        ContentUnavailableView(search.isSearching ? "正在搜索…" : "没有匹配的歌曲", systemImage: "magnifyingglass", description: Text("换个关键词试试，或清除搜索查看全部歌曲。"))
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 2) {

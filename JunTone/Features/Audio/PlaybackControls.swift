@@ -6,81 +6,135 @@ struct PlaybackControls: View {
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 16) {
-                AlbumArtwork(data: model.selectedTrack == nil ? nil : metadata.artwork, size: 72)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(model.selectedTrack.map { metadata.displayTitle(for: $0) } ?? "选择一首歌曲开始播放")
-                        .font(.headline).lineLimit(2)
-                    if model.selectedTrack != nil {
-                        Text("艺术家：\(metadata.displayArtist)").foregroundStyle(.secondary).lineLimit(1)
-                        Text("专辑：\(metadata.displayAlbum)").foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer()
-            }
-            HStack {
-                Text(model.isLoading ? "正在加载…" : model.snapshot.state.rawValue)
-                    .foregroundStyle(.secondary)
-                Picker("播放模式", selection: Binding(get: { model.mode }, set: { model.mode = $0 })) {
-                    ForEach(PlaybackMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-                .pickerStyle(.menu).fixedSize()
-                .accessibilityLabel("播放模式")
-                if let index = model.queue.index {
-                    Text("队列 \(index + 1) / \(model.queue.tracks.count)")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
-                Spacer()
-                Text("\(Self.time(isScrubbing ? scrubPosition : model.snapshot.position)) / \(Self.time(model.snapshot.duration))")
-                    .monospacedDigit()
-                    .accessibilityIdentifier("playback-time")
-            }
-            Slider(
-                value: Binding(get: { isScrubbing ? scrubPosition : model.snapshot.position }, set: { scrubPosition = $0 }),
-                in: 0...max(1, model.snapshot.duration),
-                onEditingChanged: { editing in
-                    if editing { scrubPosition = model.snapshot.position; isScrubbing = true }
-                    else { isScrubbing = false; model.seek(to: scrubPosition) }
-                }
-            )
-            .disabled(!model.canSeek)
-            .accessibilityLabel("播放进度")
-            .accessibilityValue(Self.time(isScrubbing ? scrubPosition : model.snapshot.position))
+    private var playLabel: String { model.snapshot.state == .playing ? "暂停" : "播放" }
+    private var canTogglePlayback: Bool { model.selectedTrack != nil && !model.isLoading && !model.isCommandRunning }
+    private var position: TimeInterval { isScrubbing ? scrubPosition : model.snapshot.position }
 
-            HStack(spacing: 16) {
-                Button("上一首", systemImage: "backward.end.fill") { model.previous() }
-                    .disabled(!model.canPlayPrevious)
-                Button(model.snapshot.state == .playing ? "暂停" : "播放", systemImage: model.snapshot.state == .playing ? "pause.fill" : "play.fill") {
-                    model.togglePlayback()
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 24) {
+                trackInformation
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                transportControls
+                HStack(spacing: 12) {
+                    iconButton("停止", symbol: "stop.fill", enabled: model.selectedTrack != nil) { model.stop() }
+                    modeMenu
                 }
-                .disabled(model.selectedTrack == nil || model.isLoading || model.isCommandRunning)
-                Button("下一首", systemImage: "forward.end.fill") { model.next() }
-                    .disabled(!model.canPlayNext)
-                Button("停止", systemImage: "stop.fill") { model.stop() }
-                    .disabled(model.selectedTrack == nil)
-                Spacer()
-                Button("后退10秒", systemImage: "gobackward.10") { model.seek(to: model.snapshot.position - 10) }
-                    .disabled(!model.canSeek)
-                Button("前进10秒", systemImage: "goforward.10") { model.seek(to: model.snapshot.position + 10) }
-                    .disabled(!model.canSeek)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            HStack(spacing: 10) {
+                Text(Self.time(position))
+                    .frame(minWidth: 36, alignment: .trailing)
+                Slider(
+                    value: Binding(get: { position }, set: { scrubPosition = $0 }),
+                    in: 0...max(1, model.snapshot.duration),
+                    onEditingChanged: { editing in
+                        if editing { scrubPosition = model.snapshot.position; isScrubbing = true }
+                        else { isScrubbing = false; model.seek(to: scrubPosition) }
+                    }
+                )
+                .disabled(!model.canSeek)
+                .accessibilityLabel("播放进度")
+                .accessibilityValue(Self.time(position))
+                Text(Self.time(model.snapshot.duration))
+                    .frame(minWidth: 36, alignment: .leading)
+            }
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("playback-time")
+
             if let error = model.errorMessage {
-                Text(error).foregroundStyle(.red).accessibilityLabel("播放错误：\(error)")
-                if model.snapshot.state == .failed && model.canPlayNext {
-                    Text("已暂停连续播放，可点击下一首继续。")
-                        .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(error).foregroundStyle(.red).accessibilityLabel("播放错误：\(error)")
+                    if model.snapshot.state == .failed && model.canPlayNext {
+                        Text("可切换下一首，或重新选择歌曲。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(20)
+        .padding(.horizontal, 20).padding(.vertical, 16)
         .onChange(of: model.selectedTrack) { isScrubbing = false }
         .onChange(of: model.snapshot.state) {
             if [.idle, .stopped, .failed].contains(model.snapshot.state) { isScrubbing = false }
         }
+    }
+
+    private var trackInformation: some View {
+        HStack(spacing: 12) {
+            AlbumArtwork(data: model.selectedTrack == nil ? nil : metadata.artwork, size: 48)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.selectedTrack.map { metadata.displayTitle(for: $0) } ?? "尚未播放")
+                    .font(.body.weight(.semibold)).lineLimit(1)
+                if model.isLoading {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("正在加载…")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(model.selectedTrack == nil ? "选择歌曲，开始聆听" : "\(metadata.displayArtist) · \(metadata.displayAlbum)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .help(model.selectedTrack == nil ? "选择歌曲，开始聆听" : "\(metadata.displayArtist) · \(metadata.displayAlbum)")
+    }
+
+    private var transportControls: some View {
+        HStack(spacing: 12) {
+            iconButton("后退 10 秒", symbol: "gobackward.10", enabled: model.canSeek) {
+                model.seek(to: model.snapshot.position - 10)
+            }
+            iconButton("上一首", symbol: "backward.end.fill", enabled: model.canPlayPrevious) { model.previous() }
+            Button { model.togglePlayback() } label: {
+                Image(systemName: model.snapshot.state == .playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(.white)
+                    .background(.tint, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canTogglePlayback)
+            .opacity(canTogglePlayback ? 1 : 0.4)
+            .help(playLabel).accessibilityLabel(playLabel)
+            iconButton("下一首", symbol: "forward.end.fill", enabled: model.canPlayNext) { model.next() }
+            iconButton("前进 10 秒", symbol: "goforward.10", enabled: model.canSeek) {
+                model.seek(to: model.snapshot.position + 10)
+            }
+        }
+    }
+
+    private var modeMenu: some View {
+        Menu {
+            Picker("播放模式", selection: Binding(get: { model.mode }, set: { model.mode = $0 })) {
+                ForEach(PlaybackMode.allCases) { mode in
+                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("播放模式", systemImage: model.mode.symbol)
+                .labelStyle(.iconOnly)
+                .font(.system(size: 16))
+                .frame(width: 32, height: 32)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("播放模式：\(model.mode.title)")
+        .accessibilityLabel("播放模式")
+        .accessibilityValue(model.mode.title)
+    }
+
+    private func iconButton(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 16)).frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless).disabled(!enabled)
+        .help(title).accessibilityLabel(title)
     }
 
     static func time(_ seconds: TimeInterval) -> String {
