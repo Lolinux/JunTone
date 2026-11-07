@@ -432,6 +432,7 @@ private actor ModelTestEngine: AudioEngine {
         }
         return value
     }
+    func setVolume(_ volume: Float) { value.volume = volume }
     func complete() { value.state = .ended; value.completedNaturally = true }
     func fail() { value.state = .failed }
     func delayCompletionSnapshot() { delaysSnapshot = true }

@@ -10,13 +10,13 @@ final class AudioPlaybackTests: XCTestCase {
         return directory
     }
 
-    private func wave(in directory: URL) throws -> URL {
+    private func wave(in directory: URL, silent: Bool = false) throws -> URL {
         let url = directory.appending(path: "中文 测试.wav")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88200))
         buffer.frameLength = buffer.frameCapacity
         let channel = try XCTUnwrap(buffer.floatChannelData)[0]
-        for i in 0..<Int(buffer.frameLength) { channel[i] = Float(sin(Double(i) * 440 * 2 * .pi / 44100) * 0.1) }
+        for i in 0..<Int(buffer.frameLength) { channel[i] = silent ? 0 : Float(sin(Double(i) * 440 * 2 * .pi / 44100) * 0.1) }
         let output = try AVAudioFile(forWriting: url, settings: format.settings)
         try output.write(from: buffer)
         return url
@@ -81,7 +81,7 @@ final class AudioPlaybackTests: XCTestCase {
         try FileManager.default.copyItem(at: first, to: second)
         let tracks = [first, second].map { LibraryTrack(relativePath: $0.lastPathComponent) }
         let access = RecordingAccess(root: root)
-        let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access))
+        let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access), initialVolume: PlaybackVolume(isMuted: true))
         func waitUntil(_ predicate: () -> Bool) async throws {
             let deadline = ContinuousClock.now + .seconds(4)
             while !predicate() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -118,7 +118,7 @@ final class AudioPlaybackTests: XCTestCase {
         }
         for mode in [PlaybackMode.repeatOne, .repeatAll, .shuffle] {
             let access = RecordingAccess(root: root)
-            let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access))
+            let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access), initialVolume: PlaybackVolume(isMuted: true))
             model.mode = mode
             model.play(tracks[1], in: tracks, bookmark: Data())
             try await waitUntil { !model.isLoading }
@@ -133,6 +133,55 @@ final class AudioPlaybackTests: XCTestCase {
             try await waitUntil { !model.isCommandRunning }
             XCTAssertEqual(access.stops, 2)
         }
+    }
+
+    func testNativeVolumeUpdatesPausedPlayerAndSurvivesReload() async throws {
+        let root = try fixtureDirectory()
+        let url = try wave(in: root, silent: true)
+        let access = RecordingAccess(root: root)
+        let engine = NativeAudioEngine(volume: 0.27)
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: access))
+        let loaded = await engine.snapshot()
+        XCTAssertEqual(loaded.volume, 0.27, accuracy: 0.001)
+        _ = try await engine.play()
+        await engine.setVolume(0.64)
+        let playing = await engine.snapshot()
+        XCTAssertEqual(playing.state, .playing)
+        XCTAssertEqual(playing.volume, 0.64, accuracy: 0.001)
+        let paused = await engine.pause()
+        await engine.setVolume(0)
+        let muted = await engine.snapshot()
+        XCTAssertEqual(muted.state, .paused)
+        XCTAssertEqual(muted.position, paused.position, accuracy: 0.01)
+        XCTAssertEqual(muted.volume, 0)
+        await engine.setVolume(0.31)
+        _ = await engine.stop()
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: access))
+        let reloaded = await engine.snapshot()
+        XCTAssertEqual(reloaded.volume, 0.31, accuracy: 0.001)
+        _ = await engine.unload()
+        XCTAssertEqual(access.stops, 2)
+    }
+
+    func testNativeVolumeClampsAndRejectsNonFiniteValues() async throws {
+        let root = try fixtureDirectory()
+        let engine = NativeAudioEngine(volume: -2)
+        let initial = await engine.snapshot()
+        XCTAssertEqual(initial.volume, 0)
+        _ = try await engine.load(ScopedAudioFile(url: wave(in: root, silent: true), root: root, access: RecordingAccess(root: root)))
+        await engine.setVolume(2)
+        let loud = await engine.snapshot()
+        XCTAssertEqual(loud.volume, 1)
+        for value in [Float.nan, .infinity, -.infinity] { await engine.setVolume(value) }
+        let unchanged = await engine.snapshot()
+        XCTAssertEqual(unchanged.volume, 1)
+        await engine.setVolume(-2)
+        let silent = await engine.snapshot()
+        XCTAssertEqual(silent.volume, 0)
+        _ = await engine.unload()
+        let invalid = NativeAudioEngine(volume: .nan)
+        let fallback = await invalid.snapshot()
+        XCTAssertEqual(fallback.volume, 0.5)
     }
 
     func testSeekClampsAndRejectsNonFiniteValues() async throws {

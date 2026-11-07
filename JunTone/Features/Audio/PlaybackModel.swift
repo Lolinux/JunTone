@@ -16,6 +16,8 @@ final class PlaybackModel {
             preferences?.mode = newValue
         }
     }
+    private(set) var volume: PlaybackVolume
+    private(set) var isApplyingVolume = false
     private(set) var snapshot = PlaybackSnapshot()
     private(set) var isLoading = false
     private(set) var isCommandRunning = false
@@ -28,20 +30,74 @@ final class PlaybackModel {
     @ObservationIgnored private let engine: any AudioEngine
     @ObservationIgnored private let files: any PlaybackFileProviding
     @ObservationIgnored private let preferences: PlaybackModePreferences?
+    @ObservationIgnored private let volumePreferences: PlaybackVolumePreferences?
+    @ObservationIgnored private var volumeTask: Task<Void, Never>?
+    @ObservationIgnored private var volumeRevision: UInt64 = 0
     @ObservationIgnored private var bookmark: Data?
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var commandID = UUID()
 
-    init(engine: any AudioEngine = NativeAudioEngine(), files: any PlaybackFileProviding = PlaybackFileAccess(), preferences: PlaybackModePreferences? = nil) {
+    init(
+        engine: any AudioEngine = NativeAudioEngine(),
+        files: any PlaybackFileProviding = PlaybackFileAccess(),
+        preferences: PlaybackModePreferences? = nil,
+        volumePreferences: PlaybackVolumePreferences? = nil,
+        initialVolume: PlaybackVolume = PlaybackVolume()
+    ) {
         self.engine = engine
         self.files = files
         self.preferences = preferences
+        self.volumePreferences = volumePreferences
+        volume = volumePreferences?.volume ?? initialVolume
         queue.setMode(preferences?.mode ?? .sequential)
     }
 
-    deinit { operation?.cancel(); ticker?.cancel() }
+    deinit { operation?.cancel(); ticker?.cancel(); volumeTask?.cancel() }
+
+    func setVolume(_ level: Double) {
+        var updated = volume
+        updated.setLevel(level)
+        updateVolume(updated)
+    }
+
+    func toggleMute() {
+        var updated = volume
+        updated.toggleMute()
+        updateVolume(updated)
+    }
+
+    private func updateVolume(_ updated: PlaybackVolume) {
+        guard updated != volume else { return }
+        volume = updated
+        volumePreferences?.volume = updated
+        applyVolume()
+    }
+
+    /// One writer coalesces slider changes; an older engine write cannot win last.
+    private func applyVolume() {
+        volumeRevision &+= 1
+        guard volumeTask == nil else { return }
+        isApplyingVolume = true
+        volumeTask = Task { [weak self, engine] in
+            while !Task.isCancelled {
+                guard let output = self?.volume.output, let revision = self?.volumeRevision else { return }
+                await engine.setVolume(output)
+                guard let self else { return }
+                if self.volumeRevision == revision {
+                    self.isApplyingVolume = false
+                    self.volumeTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    private func flushVolume() async {
+        applyVolume()
+        await volumeTask?.value
+    }
 
     func play(_ track: LibraryTrack, in tracks: [LibraryTrack]? = nil, bookmark: Data) {
         guard queue.start(track, in: tracks ?? [track]) else { return }
@@ -73,8 +129,11 @@ final class PlaybackModel {
                 try Task.checkCancellation()
                 _ = try await engine.load(file)
                 try Task.checkCancellation()
-                let result = try await engine.play()
                 guard let self, self.session == id else { return }
+                await self.flushVolume()
+                try Task.checkCancellation()
+                let result = try await engine.play()
+                guard self.session == id else { return }
                 self.snapshot = result
                 self.isLoading = false
                 self.operation = nil

@@ -19,6 +19,7 @@ struct PlaybackControls: View {
                 HStack(spacing: 12) {
                     iconButton("停止", symbol: "stop.fill", enabled: model.selectedTrack != nil) { model.stop() }
                     modeMenu
+                    PlaybackVolumeControl(model: model)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }

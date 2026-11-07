@@ -11,6 +11,7 @@ struct PlaybackSnapshot: Equatable, Sendable {
     var position: TimeInterval = 0
     var duration: TimeInterval = 0
     var completedNaturally = false
+    var volume: Float = 0.5
 }
 
 protocol AudioEngine: Sendable {
@@ -20,6 +21,7 @@ protocol AudioEngine: Sendable {
     func stop() async -> PlaybackSnapshot
     func unload() async -> PlaybackSnapshot
     func seek(to seconds: TimeInterval) async throws -> PlaybackSnapshot
+    func setVolume(_ volume: Float) async
     func snapshot() async -> PlaybackSnapshot
 }
 
@@ -32,9 +34,15 @@ actor NativeAudioEngine: AudioEngine {
     private var state: PlaybackState = .idle
     private var duration: TimeInterval = 0
     private var completedNaturally = false
-    private let volume: Float
+    private var volume: Float
 
-    init(volume: Float = 0.5) { self.volume = volume }
+    init(volume: Float = 0.5) { self.volume = volume.isFinite ? min(max(volume, 0), 1) : 0.5 }
+
+    func setVolume(_ value: Float) {
+        guard value.isFinite else { return }
+        volume = min(max(value, 0), 1)
+        player?.volume = volume
+    }
 
     func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
         try Task.checkCancellation()
@@ -127,7 +135,7 @@ actor NativeAudioEngine: AudioEngine {
         case .playing, .paused: position = min(max(0, player?.currentTime ?? 0), duration)
         default: position = 0
         }
-        return PlaybackSnapshot(state: state, position: position, duration: duration, completedNaturally: completedNaturally)
+        return PlaybackSnapshot(state: state, position: position, duration: duration, completedNaturally: completedNaturally, volume: player?.volume ?? volume)
     }
 
     private func didFinish(session id: UUID, success: Bool) {
