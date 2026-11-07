@@ -7,11 +7,12 @@ struct LibraryImportActivity: Equatable, Sendable {
     let operation: Operation
     var progress: LibraryScanProgress
     var state: State = .running
+    var scanReport: LibraryScanReport? = nil
 
     var title: String {
         switch state {
         case .cancelling: "正在取消…"
-        case .completed: "曲库已更新"
+        case .completed: scanReport?.isUnchanged == true ? "音乐库已是最新" : "曲库已更新"
         case .cancelled: "已取消导入"
         case .failed: "曲库更新未完成"
         case .running:

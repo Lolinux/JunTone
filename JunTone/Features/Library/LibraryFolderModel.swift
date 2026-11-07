@@ -100,6 +100,7 @@ final class LibraryFolderModel {
                 self.revision &+= 1
                 self.isWorking = false
                 self.activity?.state = .completed
+                self.activity?.scanReport = result?.scanReport
                 if case .restore = action { self.activity = nil }
                 self.task = nil
                 AppLog.library.info("Folder access and enumeration completed")

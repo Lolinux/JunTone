@@ -7,6 +7,23 @@ struct LibraryFolderSummary: Equatable, Sendable {
     var indexedMetadata: [String: TrackMetadata]? = nil
     var indexRevision: String? = nil
     var restoredFromIndex = false
+    var scanReport: LibraryScanReport? = nil
+}
+
+struct LibraryScanReport: Equatable, Sendable {
+    let added: Int
+    let refreshed: Int
+    let removed: Int
+    let reused: Int
+    var readCount: Int { added + refreshed }
+    var isUnchanged: Bool { readCount == 0 && removed == 0 }
+    var caption: String {
+        var parts: [String] = []
+        if added > 0 { parts.append("新增 \(added) 首") }
+        if refreshed > 0 { parts.append("更新 \(refreshed) 首") }
+        if removed > 0 { parts.append("移除 \(removed) 首") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 enum LibraryScanProgress: Equatable, Sendable {

@@ -38,6 +38,8 @@ struct LibraryImportStatusView: View {
                 }
                 Text(model.summary == nil ? "正在后台建立曲库，完成后将显示歌曲。" : "正在后台处理，已有曲库仍可搜索和播放。")
                     .font(.caption).foregroundStyle(.secondary)
+            } else if activity.state == .completed, let report = activity.scanReport, !report.isUnchanged {
+                Text(report.caption).font(.caption).foregroundStyle(.secondary)
             } else if activity.state == .cancelling {
                 ProgressView().progressViewStyle(.linear)
                 Text("正在停止后台读取，请稍候。")

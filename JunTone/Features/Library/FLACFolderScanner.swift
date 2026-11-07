@@ -10,6 +10,7 @@ struct FolderScanResult: Equatable, Sendable {
     let flacCount: Int
     let skippedItemCount: Int
     var tracks: [LibraryTrack] = []
+    var fingerprints: [String: LibraryFileFingerprint] = [:]
 }
 
 struct FolderEnumerationUpdate: Equatable, Sendable {
@@ -79,7 +80,7 @@ struct FLACFolderScanner: FolderScanning {
             throw LibraryFolderError.folderUnavailable
         }
 
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        let keys = LibraryFileFingerprint.keys
         var skipped = 0
         guard let enumerator = manager.enumerator(
             at: root,
@@ -95,6 +96,7 @@ struct FLACFolderScanner: FolderScanning {
         var visited = 0
         var lastReport = ContinuousClock.now
         var tracks: [LibraryTrack] = []
+        var fingerprints: [String: LibraryFileFingerprint] = [:]
         for case let file as URL in enumerator {
             try Task.checkCancellation()
             visited += 1
@@ -112,6 +114,7 @@ struct FLACFolderScanner: FolderScanning {
                     count += 1
                     let relative = file.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
                     tracks.append(LibraryTrack(relativePath: relative))
+                    fingerprints[relative] = LibraryFileFingerprint(values)
                 }
             } catch {
                 skipped += 1
@@ -120,6 +123,6 @@ struct FLACFolderScanner: FolderScanning {
         try Task.checkCancellation()
         tracks.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
         report(FolderEnumerationUpdate(found: count, visited: visited))
-        return FolderScanResult(flacCount: count, skippedItemCount: skipped, tracks: tracks)
+        return FolderScanResult(flacCount: count, skippedItemCount: skipped, tracks: tracks, fingerprints: fingerprints)
     }
 }

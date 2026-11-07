@@ -114,6 +114,18 @@ final class LibraryFolderModelTests: XCTestCase {
         XCTAssertFalse(model.isWorking)
     }
 
+    func testCompletedOperationCarriesIncrementalReportWithoutReplacingItOnDismiss() async throws {
+        let report = LibraryScanReport(added: 0, refreshed: 0, removed: 0, reused: 12)
+        let model = LibraryFolderModel(service: ControlledFolderService(report: report))
+        model.select(URL(fileURLWithPath: "/test/library"))
+        try await waitForIdle(model)
+        XCTAssertEqual(model.activity?.scanReport, report)
+        XCTAssertTrue(model.activity?.scanReport?.isUnchanged == true)
+        model.dismissActivity()
+        XCTAssertNil(model.activity)
+        XCTAssertEqual(model.summary?.scanReport, report)
+    }
+
     private func waitForIdle(_ model: LibraryFolderModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while model.isWorking && ContinuousClock.now < deadline {
@@ -124,6 +136,8 @@ final class LibraryFolderModelTests: XCTestCase {
 }
 
 private actor ControlledFolderService: LibraryFolderServing {
+    private let report: LibraryScanReport?
+    init(report: LibraryScanReport? = nil) { self.report = report }
     private var pending: CheckedContinuation<LibraryFolderSummary?, Never>?
     private var startWaiter: CheckedContinuation<Void, Never>?
     private var finishWaiter: CheckedContinuation<Void, Never>?
@@ -148,7 +162,7 @@ private actor ControlledFolderService: LibraryFolderServing {
     func reportSaving() async { await progress?(.saving) }
 
     func select(_ url: URL, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary {
-        LibraryFolderSummary(name: url.lastPathComponent, scan: FolderScanResult(flacCount: 1, skippedItemCount: 0))
+        LibraryFolderSummary(name: url.lastPathComponent, scan: FolderScanResult(flacCount: 1, skippedItemCount: 0), scanReport: report)
     }
 
     func waitForRestore() async {

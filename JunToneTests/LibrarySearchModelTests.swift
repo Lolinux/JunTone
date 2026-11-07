@@ -101,6 +101,7 @@ private actor ControlledSearchIndex: LibraryIndexStoring {
     private var waiter: CheckedContinuation<Void, Never>?
     func load() async throws -> LibraryFolderSummary? { nil }
     func replace(_ summary: LibraryFolderSummary) async throws -> LibraryFolderSummary { summary }
+    func update(_ summary: LibraryFolderSummary, reusing paths: Set<String>, expectedRevision: String) async throws -> LibraryFolderSummary { throw LibraryIndexError.invalidRecord }
     func search(_ query: String, revision: String) async throws -> [LibraryTrack] {
         if query == "error" { throw LibraryIndexError.databaseUnavailable }
         if revision == "new" { return [LibraryTrack(relativePath: "new-context.flac")] }

@@ -38,7 +38,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         var statement: OpaquePointer?
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &statement, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(statement, 0), 2)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 3)
         sqlite3_finalize(statement)
         let reopened = try requireIndexed(try await SQLiteLibraryIndex(fileURL: url).load())
         XCTAssertEqual(reopened, restored)
@@ -78,6 +78,89 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         }
         do { _ = try await task.value; XCTFail("Cancelled search") }
         catch { XCTAssertTrue(error is CancellationError) }
+    }
+
+    func testVersionTwoMigrationKeepsExistingFieldsAndStartsWithoutFingerprints() async throws {
+        let url = try databaseURL()
+        try versionTwoDatabase(at: url)
+        let index = SQLiteLibraryIndex(fileURL: url)
+        let restored = try requireIndexed(try await index.load())
+        XCTAssertEqual(restored.indexRevision, "legacy-revision")
+        XCTAssertEqual(restored.bookmarkData, Data([7, 8]))
+        XCTAssertEqual(restored.indexedMetadata?["中文 空格.flac"]?.artwork, Data([1, 2, 3]))
+        XCTAssertTrue(restored.scan.fingerprints.isEmpty)
+        let found = try await index.search("keptkey", revision: "legacy-revision")
+        XCTAssertEqual(found.map(\.id), ["中文 空格.flac"])
+    }
+
+    func testFailedVersionTwoMigrationRollsBackNewColumnsAndVersion() async throws {
+        let url = try databaseURL()
+        try versionTwoDatabase(at: url, conflictingColumn: true)
+        do { _ = try await SQLiteLibraryIndex(fileURL: url).load(); XCTFail("Conflicting schema") }
+        catch { XCTAssertEqual(error as? LibraryIndexError, .databaseUnavailable) }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var row: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT (SELECT user_version FROM pragma_user_version), count(*) FROM pragma_table_info('tracks') WHERE name='file_size'", -1, &row, nil), SQLITE_OK)
+        defer { sqlite3_finalize(row) }
+        XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(row, 0), 2)
+        XCTAssertEqual(sqlite3_column_int(row, 1), 0)
+    }
+
+    func testIncrementalWritePreservesUnchangedFieldsAndUpdatesOnlyTheirPosition() async throws {
+        let url = try databaseURL()
+        let index = SQLiteLibraryIndex(fileURL: url)
+        let original = try await index.replace(indexFixture())
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TRIGGER preserve_reused BEFORE UPDATE OF title, artist, album, artwork, title_pinyin, artist_pinyin ON tracks WHEN OLD.relative_path='two.flac' BEGIN SELECT RAISE(ABORT, 'reused metadata must not be rewritten'); END", nil, nil, nil), SQLITE_OK)
+        var update = indexFixture(paths: ["two.flac", "one.flac", "new.flac"])
+        update.indexedMetadata?["one.flac"] = TrackMetadata(title: "黑色天空")
+        update.indexedMetadata?["new.flac"] = TrackMetadata(title: "新歌曲")
+        let saved = try await index.update(update, reusing: ["two.flac"], expectedRevision: XCTUnwrap(original.indexRevision))
+        let restored = try requireIndexed(try await index.load())
+        XCTAssertEqual(restored.scan.tracks, update.scan.tracks)
+        XCTAssertEqual(restored.indexedMetadata?["two.flac"], original.indexedMetadata?["two.flac"])
+        XCTAssertEqual(restored.indexedMetadata?["one.flac"]?.title, "黑色天空")
+        let found = try await index.search("hstk", revision: XCTUnwrap(saved.indexRevision))
+        XCTAssertEqual(found.map(\.id), ["one.flac"])
+        do { _ = try await index.update(update, reusing: [], expectedRevision: XCTUnwrap(original.indexRevision)); XCTFail("Stale writer") }
+        catch { XCTAssertEqual(error as? LibraryIndexError, .staleIndex) }
+        let retained = try requireIndexed(try await index.load())
+        XCTAssertEqual(retained.indexRevision, saved.indexRevision)
+    }
+
+    func testIncrementalWriteFailureRollsBackDeletionAndRootRevision() async throws {
+        let url = try databaseURL()
+        let index = SQLiteLibraryIndex(fileURL: url)
+        let original = try await index.replace(indexFixture())
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TRIGGER fail_change BEFORE UPDATE OF title ON tracks BEGIN SELECT RAISE(ABORT, 'test failure'); END", nil, nil, nil), SQLITE_OK)
+        do {
+            _ = try await index.update(indexFixture(paths: ["one.flac"]), reusing: [], expectedRevision: XCTUnwrap(original.indexRevision))
+            XCTFail("Failed update")
+        } catch { XCTAssertEqual(error as? LibraryIndexError, .databaseUnavailable) }
+        let retained = try requireIndexed(try await index.load())
+        XCTAssertEqual(retained.indexRevision, original.indexRevision)
+        XCTAssertEqual(retained.scan, original.scan)
+        XCTAssertEqual(retained.indexedMetadata, original.indexedMetadata)
+    }
+
+    private func versionTwoDatabase(at url: URL, conflictingColumn: Bool = false) throws {
+        try legacyDatabase(at: url)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        for column in ["title_pinyin", "title_initials", "artist_pinyin", "artist_initials"] {
+            XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE tracks ADD COLUMN \(column) TEXT NOT NULL DEFAULT 'keptkey'", nil, nil, nil), SQLITE_OK)
+        }
+        if conflictingColumn { XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE tracks ADD COLUMN modified_at REAL", nil, nil, nil), SQLITE_OK) }
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=2", nil, nil, nil), SQLITE_OK)
     }
 
     private func legacyDatabase(at url: URL, broken: Bool = false) throws {
