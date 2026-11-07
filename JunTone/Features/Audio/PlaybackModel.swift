@@ -33,6 +33,7 @@ final class PlaybackModel {
     @ObservationIgnored private let volumePreferences: PlaybackVolumePreferences?
     @ObservationIgnored private var volumeTask: Task<Void, Never>?
     @ObservationIgnored private var volumeRevision: UInt64 = 0
+    @ObservationIgnored private var sourceBookmarks: [String: Data] = [:]
     @ObservationIgnored private var bookmark: Data?
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -100,17 +101,41 @@ final class PlaybackModel {
     }
 
     func play(_ track: LibraryTrack, in tracks: [LibraryTrack]? = nil, bookmark: Data) {
-        guard queue.start(track, in: tracks ?? [track]) else { return }
+        let candidates = (tracks ?? [track]).filter { track.sourceID == nil || $0.sourceID == track.sourceID }
+        guard queue.start(track, in: candidates) else { return }
+        sourceBookmarks = track.sourceID.map { [$0: bookmark] } ?? [:]
         load(track, bookmark: bookmark)
     }
 
+    func play(_ track: LibraryTrack, in tracks: [LibraryTrack], bookmarks: [String: Data]) {
+        let available = tracks.filter { $0.sourceID.map { bookmarks[$0] != nil } ?? false }
+        guard let source = track.sourceID, let bookmark = bookmarks[source], queue.start(track, in: available) else { return }
+        sourceBookmarks = bookmarks
+        load(track, bookmark: bookmark)
+    }
+
+    func reconcileSources(_ bookmarks: [String: Data]) {
+        sourceBookmarks = bookmarks
+        guard let current = selectedTrack, let source = current.sourceID else { return }
+        guard let access = bookmarks[source], access == bookmark else { reset(); return }
+        let retained = queue.tracks.filter { $0.sourceID.map { bookmarks[$0] != nil } ?? true }
+        // Removing an unrelated source keeps the audible track/position; the
+        // remaining queue is anchored here, with fresh shuffle history.
+        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained) }
+    }
+
+    private func bookmark(for track: LibraryTrack) -> Data? {
+        if let source = track.sourceID { return sourceBookmarks[source] }
+        return bookmark
+    }
+
     func next() {
-        guard let bookmark, queue.next(), let track = queue.current else { return }
+        guard queue.next(), let track = queue.current, let bookmark = bookmark(for: track) else { return }
         load(track, bookmark: bookmark)
     }
 
     func previous() {
-        guard let bookmark, queue.previous(), let track = queue.current else { return }
+        guard queue.previous(), let track = queue.current, let bookmark = bookmark(for: track) else { return }
         load(track, bookmark: bookmark)
     }
 
@@ -155,7 +180,7 @@ final class PlaybackModel {
     func togglePlayback() {
         guard !isLoading && !isCommandRunning else { return }
         if [.stopped, .idle, .failed].contains(snapshot.state) {
-            if let selectedTrack, let bookmark { load(selectedTrack, bookmark: bookmark) }
+            if let selectedTrack, let bookmark = bookmark(for: selectedTrack) { load(selectedTrack, bookmark: bookmark) }
         } else if snapshot.state == .playing {
             command(.pause)
         } else {
@@ -245,7 +270,7 @@ final class PlaybackModel {
                     }
                     if result.state == .ended && result.completedNaturally {
                         // Replacing the session cancels this ticker; consume completion only once.
-                        if let bookmark = self.bookmark, self.queue.advanceAfterCompletion(), let track = self.selectedTrack {
+                        if self.queue.advanceAfterCompletion(), let track = self.selectedTrack, let bookmark = self.bookmark(for: track) {
                             self.load(track, bookmark: bookmark)
                         }
                         return

@@ -1,0 +1,103 @@
+import XCTest
+@testable import JunTone
+
+@MainActor
+final class MusicLibraryModelTests: XCTestCase {
+    func testCancelledBatchPublishesCommittedSourcesAndIgnoresLateProgress() async throws {
+        let service = ControlledMusicLibrary(cancelBatch: true)
+        var published: [[String: Data]] = []
+        let model = MusicLibraryModel(service: service, sourcesChanged: { published.append($0) })
+        model.add([URL(fileURLWithPath: "/test/a")])
+        await service.waitForAdd()
+        XCTAssertEqual(model.folders.count, 1)
+        XCTAssertTrue(model.canCancel)
+        model.cancel()
+        try await waitUntil { !model.isWorking }
+        XCTAssertEqual(model.activity?.state, .cancelled)
+        XCTAssertEqual(model.folders.count, 1)
+        XCTAssertNotEqual(model.activity?.progress, .metadata(completed: 99, total: 99))
+        XCTAssertEqual(published.last?["a"], Data([1]))
+    }
+
+    func testUserActionDuringAvailabilityCheckIsQueuedRatherThanLost() async throws {
+        let service = ControlledMusicLibrary(blockCheck: true)
+        let model = MusicLibraryModel(service: service)
+        model.checkAvailability()
+        await service.waitForCheck()
+        model.add([URL(fileURLWithPath: "/test/a")])
+        await service.releaseCheck()
+        try await waitUntil { !model.isWorking && model.folders.count == 1 }
+        let adds = await service.adds
+        XCTAssertEqual(adds, 1)
+    }
+
+    func testAvailabilityChangesReconcileAccessWithoutAnOpenMainView() async throws {
+        let service = ControlledMusicLibrary()
+        var access: [[String: Data]] = []
+        let model = MusicLibraryModel(service: service, sourcesChanged: { access.append($0) })
+        model.add([URL(fileURLWithPath: "/test/a")])
+        try await waitUntil { !model.isWorking }
+        XCTAssertEqual(access.last?["a"], Data([1]))
+        await service.makeOffline()
+        model.checkAvailability()
+        try await waitUntil { !model.isWorking }
+        XCTAssertTrue(access.last?.isEmpty == true)
+        XCTAssertEqual(model.folders.first?.state, .offline)
+        XCTAssertEqual(model.library.tracks.count, 1)
+        XCTAssertFalse(model.canCancel)
+    }
+
+    func testReauthorizationDoesNotDescribeExistingTracksAsNewImports() async throws {
+        let model = MusicLibraryModel(service: ControlledMusicLibrary())
+        model.reauthorize("a", url: URL(fileURLWithPath: "/test/a"))
+        try await waitUntil { !model.isWorking }
+        XCTAssertEqual(model.activity?.title, "文件夹已重新连接")
+        XCTAssertNil(model.activity?.scanReport)
+    }
+
+    private func waitUntil(_ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !predicate() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(predicate(), "Music library operation timed out")
+    }
+}
+
+private actor ControlledMusicLibrary: MusicLibraryServing {
+    private var current = MusicLibrarySnapshot()
+    private let cancelBatch: Bool
+    private var blockCheck: Bool
+    private var addStarted = false
+    private var addWaiter: CheckedContinuation<Void, Never>?
+    private var checkGate: CheckedContinuation<Void, Never>?
+    private var checkWaiter: CheckedContinuation<Void, Never>?
+    private(set) var adds = 0
+    init(cancelBatch: Bool = false, blockCheck: Bool = false) { self.cancelBatch = cancelBatch; self.blockCheck = blockCheck }
+    func snapshot() -> MusicLibrarySnapshot { current }
+    func perform(_ action: MusicLibraryAction, progress: LibraryProgressHandler?, changed: (@Sendable (MusicLibrarySnapshot) async -> Void)?) async throws -> MusicLibraryResult {
+        switch action {
+        case .add:
+            adds += 1
+            let track = LibraryTrack(relativePath: "one.flac", sourceID: "a")
+            current = MusicLibrarySnapshot(folders: [MusicFolder(id: "a", name: "a", bookmark: Data([1]), revision: "1", location: "/test/a", state: .available, trackCount: 1)], tracks: [track], metadata: [track.id: TrackMetadata(title: "测试歌曲")])
+            await changed?(current)
+            addStarted = true; addWaiter?.resume(); addWaiter = nil
+            if cancelBatch {
+                do { try await Task.sleep(for: .seconds(10)) }
+                catch { await progress?(.metadata(completed: 99, total: 99)); throw error }
+            }
+        case .checkAvailability:
+            if blockCheck {
+                blockCheck = false
+                await withCheckedContinuation { checkGate = $0; checkWaiter?.resume(); checkWaiter = nil }
+            }
+        case .reauthorize:
+            return MusicLibraryResult(snapshot: current, report: LibraryScanReport(added: 1, refreshed: 0, removed: 0, reused: 0))
+        default: break
+        }
+        return MusicLibraryResult(snapshot: current)
+    }
+    func makeOffline() { current.folders[0].state = .offline }
+    func waitForAdd() async { if !addStarted { await withCheckedContinuation { addWaiter = $0 } } }
+    func waitForCheck() async { if checkGate == nil { await withCheckedContinuation { checkWaiter = $0 } } }
+    func releaseCheck() { checkGate?.resume(); checkGate = nil }
+}

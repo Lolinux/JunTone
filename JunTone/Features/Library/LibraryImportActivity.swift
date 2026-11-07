@@ -8,9 +8,14 @@ struct LibraryImportActivity: Equatable, Sendable {
     var progress: LibraryScanProgress
     var state: State = .running
     var scanReport: LibraryScanReport? = nil
+    var sourceName: String? = nil
+    var resultTitle: String? = nil
+    var notice: String? = nil
 
     var title: String {
-        switch state {
+        if state == .running, let sourceName { return "正在处理“\(sourceName)”" }
+        if state == .completed, let resultTitle { return resultTitle }
+        return switch state {
         case .cancelling: "正在取消…"
         case .completed: scanReport?.isUnchanged == true ? "音乐库已是最新" : "曲库已更新"
         case .cancelled: "已取消导入"

@@ -1,0 +1,34 @@
+import AppKit
+import Combine
+import Observation
+
+/// One workspace owns playback and access reconciliation across both windows.
+@MainActor
+@Observable
+final class MusicWorkspace {
+    let index: SQLiteLibraryIndex
+    let metadata: TrackMetadataService
+    let library: MusicLibraryModel
+    let playback: PlaybackModel
+    var pendingFolderAdd = false
+    @ObservationIgnored private var observers: [AnyCancellable] = []
+
+    init() {
+        let index = SQLiteLibraryIndex()
+        let metadata = TrackMetadataService()
+        let playback = PlaybackModel(preferences: PlaybackModePreferences(), volumePreferences: PlaybackVolumePreferences())
+        let library = MusicLibraryModel(service: MusicLibraryService(index: index, metadata: metadata), sourcesChanged: { [weak playback] bookmarks in
+            playback?.reconcileSources(bookmarks)
+        })
+        self.index = index; self.metadata = metadata
+        self.playback = playback; self.library = library
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.publisher(for: name).sink { [weak library] _ in
+                Task { @MainActor in library?.restoreIfNeeded(); library?.checkAvailability() }
+            })
+        }
+        observers.append(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak library] _ in
+            Task { @MainActor in library?.restoreIfNeeded(); library?.checkAvailability() }
+        })
+    }
+}

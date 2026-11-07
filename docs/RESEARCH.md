@@ -206,3 +206,11 @@ Apple 说明 [App Sandbox 依赖代码签名](https://developer.apple.com/librar
 大小/修改时间指纹在目录遍历时采集并持久化到 SQLite v3；解析结束后用新 URL 重新获取属性，避免拿同一 URL 的缓存结果作一致性证明。元数据复用发生在持久化索引层，重启、清空内存缓存后仍有效；解析失败标记会触发下次重试。
 
 当前 175 首真实 FLAC 首次基线读取 175，三次无变化扫描（含重启后一次）实际读取均为 0，保留数据库字节与索引版本。独立沙盒中用真实 FLAC 的两份独立副本验证修改时间变化、新增、移走、改名及后续无变化，运行计数符合每次的增量差异，原曲库未被样本替换，原文件摘要不变。124 项测试包含原生生成 FLAC 的标签变化、警告重试、迁移和增量事务保护。具体结果及非内容哈希/非自动监视边界见 [VALIDATION.md](VALIDATION.md)。
+
+## 后续实测补充：0.0.15 多目录与原生交互（2026-11-07）
+
+本轮查阅 Apple 官方 HIG 的 [Settings](https://developer.apple.com/design/human-interface-guidelines/settings)、[Lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables) 和 [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)。据此做本项目的交互判断：来源管理集中在独立窗口、列表行简洁并允许路径截断、次要操作按上下文出现；系统选择框单层附着，主窗口可继续使用。它们是设计依据，具体布局是 JunTone 的实现选择，不声称 Apple 对本应用作过体验评审。
+
+143 项自动化测试及 Debug/Release 构建通过。原 175 首数据库由 v3 升至 v4，逐字段摘要确认授权、revision、标签/图片/拼音、顺序和属性指纹未变。独立正常沙盒中，以两个真实 FLAC 的独立副本作为两个来源，故意使用相同相对文件名；系统选择框实际一次多选入库，两首均显示各自标签并可播放。一个来源位于可卸载的 APFS 磁盘映像：实际卸载后离线保留信息、另一个来源继续播放、更新跳过离线来源；重新挂载后自动恢复。隔离容器中注入无效书签后，重启显示需要授权，经系统选择原目录可修复且来源 ID 不变；移除当前来源释放播放，原文件与副本摘要不变。
+
+以上为本机 macOS 27.2 的真实文件访问与状态证据，不是网络卷、macOS 26、上万真实曲目或完整无障碍体验验收。详细步骤和限制见 [VALIDATION.md](VALIDATION.md)。

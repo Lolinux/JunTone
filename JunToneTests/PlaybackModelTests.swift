@@ -349,6 +349,71 @@ final class PlaybackModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testCrossSourceNavigationUsesTheTargetBookmarkAndSameNamesDoNotCollide() async throws {
+        let engine = ModelTestEngine(), recorder = SourceFileRecorder()
+        let a = LibraryTrack(relativePath: "same.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "same.flac", sourceID: "b")
+        let model = PlaybackModel(engine: engine, files: SourceModelFiles(recorder: recorder))
+        model.play(a, in: [a,b], bookmarks: ["a": Data([1]), "b": Data([2])])
+        try await settle(model)
+        model.next(); try await settle(model)
+        XCTAssertEqual(model.selectedTrack, b)
+        model.previous(); try await settle(model)
+        await engine.complete()
+        try await waitUntil { model.selectedTrack == b && !model.isLoading }
+        let opened = await recorder.bookmarks
+        XCTAssertEqual(opened, [Data([1]), Data([2]), Data([1]), Data([2])])
+        model.reset(); try await settle(model)
+    }
+
+    func testRemovingAnUnrelatedSourcePrunesQueueWithoutInterruptingCurrentTrack() async throws {
+        let engine = ModelTestEngine(), recorder = SourceFileRecorder()
+        let a = LibraryTrack(relativePath: "same.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "same.flac", sourceID: "b")
+        let model = PlaybackModel(engine: engine, files: SourceModelFiles(recorder: recorder))
+        model.play(a, in: [a,b], bookmarks: ["a": Data([1]), "b": Data([2])])
+        try await settle(model)
+        model.togglePlayback(); try await settle(model)
+        model.seek(to: 40); try await settle(model)
+        model.reconcileSources(["a": Data([1])])
+        XCTAssertEqual(model.queue.tracks, [a])
+        XCTAssertEqual(model.selectedTrack, a)
+        XCTAssertEqual(model.snapshot.state, .paused)
+        XCTAssertEqual(model.snapshot.position, 40)
+        model.reconcileSources(["a": Data([3])])
+        try await settle(model)
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(model.snapshot.state, .idle)
+    }
+
+    func testRemovingSourceDuringLoadPreventsOldTaskFromStartingPlayback() async throws {
+        let engine = ModelTestEngine(delayLoad: true)
+        let model = PlaybackModel(engine: engine, files: SourceModelFiles(recorder: SourceFileRecorder()))
+        let a = LibraryTrack(relativePath: "one.flac", sourceID: "a")
+        model.play(a, in: [a], bookmarks: ["a": Data([1])])
+        await engine.waitForLoad()
+        model.reconcileSources([:])
+        await engine.finishLoad()
+        try await settle(model)
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertNil(model.selectedTrack)
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 0)
+    }
+
+    func testUnavailableSourcesAreExcludedWhenCreatingPlaybackQueue() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: SourceModelFiles(recorder: SourceFileRecorder()))
+        let a = LibraryTrack(relativePath: "same.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "same.flac", sourceID: "b")
+        model.play(a, in: [a,b], bookmarks: ["a": Data([1])])
+        try await settle(model)
+        XCTAssertEqual(model.queue.tracks, [a])
+        XCTAssertFalse(model.canPlayNext)
+        model.next()
+        XCTAssertEqual(model.selectedTrack, a)
+        model.reset(); try await settle(model)
+    }
+
     private func settle(_ model: PlaybackModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while (model.isLoading || model.isCommandRunning) && ContinuousClock.now < deadline {
@@ -446,4 +511,17 @@ private actor ModelTestEngine: AudioEngine {
         await withCheckedContinuation { waiter = $0 }
     }
     func finishLoad() { pending?.resume(); pending = nil }
+}
+
+private actor SourceFileRecorder {
+    private(set) var bookmarks: [Data] = []
+    func append(_ bookmark: Data) { bookmarks.append(bookmark) }
+}
+private struct SourceModelFiles: PlaybackFileProviding {
+    let recorder: SourceFileRecorder
+    func open(_ track: LibraryTrack, bookmark: Data) async throws -> ScopedAudioFile {
+        await recorder.append(bookmark)
+        let root = URL(fileURLWithPath: "/test")
+        return ScopedAudioFile(url: root.appending(path: track.relativePath), root: root, access: RecordingAccess(root: root))
+    }
 }

@@ -184,6 +184,28 @@ final class AudioPlaybackTests: XCTestCase {
         XCTAssertEqual(fallback.volume, 0.5)
     }
 
+    @MainActor
+    func testRemovingPlayingSourceUnloadsNativePlayerAndReleasesItsFileLease() async throws {
+        let root = try fixtureDirectory()
+        let file = try wave(in: root, silent: true)
+        let access = MultiFolderAccess()
+        let bookmark = try access.createBookmark(for: root)
+        let model = PlaybackModel(engine: NativeAudioEngine(volume: 0), files: PlaybackFileAccess(access: access), initialVolume: PlaybackVolume(isMuted: true))
+        let track = LibraryTrack(relativePath: file.lastPathComponent, sourceID: "source")
+        model.play(track, in: [track], bookmarks: ["source": bookmark])
+        var deadline = ContinuousClock.now + .seconds(3)
+        while model.isLoading && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(access.starts, 1)
+        XCTAssertEqual(access.stops, 0)
+        model.reconcileSources([:])
+        deadline = ContinuousClock.now + .seconds(3)
+        while model.isCommandRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(model.snapshot.state, .idle)
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(access.stops, 1)
+    }
+
     func testSeekClampsAndRejectsNonFiniteValues() async throws {
         let root = try fixtureDirectory()
         let engine = NativeAudioEngine(volume: 0)

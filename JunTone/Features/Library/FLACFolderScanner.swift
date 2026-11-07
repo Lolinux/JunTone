@@ -2,7 +2,8 @@ import Foundation
 
 struct LibraryTrack: Identifiable, Equatable, Sendable {
     let relativePath: String
-    var id: String { relativePath }
+    var sourceID: String? = nil
+    var id: String { sourceID.map { "\($0)|\(relativePath)" } ?? relativePath }
     var title: String { URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent }
 }
 

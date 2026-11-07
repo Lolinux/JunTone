@@ -8,12 +8,12 @@ final class LibrarySearchModel {
     private(set) var results: [LibraryTrack] = []
     private(set) var isSearching = false
     private(set) var errorMessage: String?
-    @ObservationIgnored private let index: any LibraryIndexStoring
+    @ObservationIgnored private let index: any LibrarySearching
     @ObservationIgnored private var summary: LibraryFolderSummary?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var requestID = UUID()
 
-    init(index: any LibraryIndexStoring) { self.index = index }
+    init(index: any LibrarySearching) { self.index = index }
     deinit { task?.cancel() }
 
     func configure(_ summary: LibraryFolderSummary?) {

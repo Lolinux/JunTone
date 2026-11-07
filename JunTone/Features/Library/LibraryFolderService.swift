@@ -28,6 +28,7 @@ struct LibraryScanReport: Equatable, Sendable {
 
 enum LibraryScanProgress: Equatable, Sendable {
     case restoring
+    case folder(String)
     case enumerating
     case discovering(found: Int, visited: Int)
     case metadata(completed: Int, total: Int)
@@ -35,6 +36,7 @@ enum LibraryScanProgress: Equatable, Sendable {
 
     var caption: String {
         switch self {
+        case .folder(let name): "正在检查“\(name)”…"
         case .restoring: "正在读取已保存的曲库…"
         case .enumerating: "正在查找 FLAC 文件…"
         case .discovering(let found, let visited): "已检查 \(visited) 个项目，发现 \(found) 首 FLAC"

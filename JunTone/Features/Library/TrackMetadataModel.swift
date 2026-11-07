@@ -23,13 +23,14 @@ final class TrackMetadataModel {
         entries = [:]
         warningCount = 0
         isLoading = false
-        guard let summary, let bookmark = summary.bookmarkData else { return }
+        guard let summary else { return }
         if let saved = summary.indexedMetadata {
             entries = saved
             warningCount = saved.values.filter(\.hasReadWarning).count
             task = nil
             return
         }
+        guard let bookmark = summary.bookmarkData else { return }
         isLoading = true
         task = Task { [weak self, service] in
             for track in summary.scan.tracks {
