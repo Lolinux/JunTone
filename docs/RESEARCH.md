@@ -220,3 +220,9 @@ Apple 说明 [App Sandbox 依赖代码签名](https://developer.apple.com/librar
 查阅 [SwiftUI Table](https://developer.apple.com/documentation/swiftui/table) 与 [contextMenu(forSelectionType:menu:primaryAction:)](https://developer.apple.com/documentation/swiftui/view/contextmenu(forselectiontype:menu:primaryaction:))，并核对本机 SDK 声明的字符串列自然比较器。采用系统选择、列排序与主要操作事件，将选择状态与播放状态分开。参考 [Apple Music 的排序与双击播放](https://support.apple.com/en-lamr/guide/music/mus53d258611/mac) 和 [移除曲库记录/磁盘文件的区分](https://support.apple.com/guide/music/delete-items-mus51db94bb1/mac)；JunTone 本轮只实现可恢复的曲库排除，不实现磁盘删除。
 
 156 项测试通过，包含真实生成 FLAC 的排除后增量复用与重新授权、持久化/搜索隔离/批量回滚、v4→v5 迁移及失败回滚、排序稳定性和播放任务隔离。日常库现为用户已添加的两个来源、188 首真实 FLAC，迁移前后原来源/曲目全字段摘要一致；实际验证选择/双击、搜索结果队列与播放中排序。独立沙盒用两个来源的四份真实 FLAC 副本验证跨目录多选/批量排除、重扫与重启保留、恢复视图拼音搜索/全选恢复、播放所选与单首排除当前歌曲。常用及约 760 点宽深色窗口已观察，未替代完整无障碍、浅/深色与 macOS 26 矩阵验收。
+
+## 后续实测补充：0.0.17 当前队列手动顺序（2026-11-07）
+
+查阅 Apple [拖放指南](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop)、[SwiftUI on the Mac: The finishing touches](https://developer.apple.com/videos/play/wwdc2021/10289/) 与 [NSTableViewDataSource](https://developer.apple.com/documentation/appkit/nstableviewdatasource)，并核对 SDK 的表格拖动源/validateDrop/acceptDrop 声明。最终将队列行作为小范围 AppKit 适配，业务移动规则仍为纯值模型；不给拖放写入文件或改数据库的能力。
+
+172 项自动化覆盖下标置换、随机历史/候选身份重映射、加载/暂停/播放及自然结束、过期拖动隔离、载荷与原生落点回调。正常沙盒中以原 188 首库的三首 FLAC 搜索结果建立队列；自动化原生鼠标拖动未完成落点，用户随后实际拖动确认成功，截图/辅助功能和运行日志核对新顺序及保留的暂停状态。实际检查按新顺序切歌、队列内播放、随机提示、侧栏开关和约 760 点布局；详细验收区分见 [VALIDATION.md](VALIDATION.md)。

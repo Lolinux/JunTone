@@ -445,6 +445,87 @@ final class PlaybackModelTests: XCTestCase {
         XCTAssertNil(model.selectedTrack)
     }
 
+    func testReorderingPlayingAndPausedQueuesDoesNotRestartAudioOrSeek() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        model.seek(to: 37); try await settle(model)
+        let context = model.queueID
+        XCTAssertTrue(model.moveQueue(fromOffsets: [2], toOffset: 1, expectedIDs: tracks.map(\.id), queueID: context))
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(model.snapshot.position, 37)
+        model.togglePlayback(); try await settle(model)
+        XCTAssertTrue(model.moveQueue(fromOffsets: [0], toOffset: 3, expectedIDs: model.queue.tracks.map(\.id), queueID: context))
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        XCTAssertEqual(model.snapshot.state, .paused)
+        XCTAssertEqual(model.snapshot.position, 37)
+        XCTAssertEqual(model.queueID, context)
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 1)
+        model.reset(); try await settle(model)
+    }
+
+    func testNaturalCompletionUsesManuallyReorderedNextTrack() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        XCTAssertTrue(model.moveQueue(fromOffsets: [2], toOffset: 1, expectedIDs: tracks.map(\.id), queueID: model.queueID))
+        await engine.complete()
+        try await waitUntil { model.selectedTrack == self.tracks[2] && !model.isLoading }
+        XCTAssertEqual(model.snapshot.state, .playing)
+        model.reset(); try await settle(model)
+    }
+
+    func testStaleMoveCannotModifyAReorderedOrReplacedQueue() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        let originalID = model.queueID, ids = tracks.map(\.id)
+        XCTAssertTrue(model.moveQueue(fromOffsets: [2], toOffset: 1, expectedIDs: ids, queueID: originalID))
+        let moved = model.queue
+        XCTAssertFalse(model.moveQueue(fromOffsets: [1], toOffset: 0, expectedIDs: ids, queueID: originalID))
+        XCTAssertEqual(model.queue, moved)
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        XCTAssertFalse(model.moveQueue(fromOffsets: [2], toOffset: 1, expectedIDs: ids, queueID: originalID))
+        XCTAssertEqual(model.queue.tracks, tracks)
+        model.reset(); try await settle(model)
+    }
+
+    func testMovingDuringLoadKeepsTheOriginalFileAndReanchorsNext() async throws {
+        let engine = ModelTestEngine(delayLoad: true)
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[1], in: tracks, bookmark: Data())
+        await engine.waitForLoad()
+        XCTAssertTrue(model.moveQueue(fromOffsets: [1], toOffset: 0, expectedIDs: tracks.map(\.id), queueID: model.queueID))
+        XCTAssertTrue(model.isLoading)
+        await engine.finishLoad()
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        XCTAssertEqual(model.snapshot.state, .playing)
+        model.next(); try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        model.reset(); try await settle(model)
+    }
+
+    func testSelectingQueuedTrackRetainsEditedOrderAndUsesTargetSource() async throws {
+        let recorder = SourceFileRecorder()
+        let model = PlaybackModel(engine: ModelTestEngine(), files: SourceModelFiles(recorder: recorder))
+        let a = LibraryTrack(relativePath: "same.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "same.flac", sourceID: "b")
+        model.play(a, in: [a,b], bookmarks: ["a": Data([1]), "b": Data([2])])
+        try await settle(model)
+        XCTAssertTrue(model.moveQueue(fromOffsets: [1], toOffset: 0, expectedIDs: [a.id,b.id], queueID: model.queueID))
+        model.playQueuedTrack(b.id); try await settle(model)
+        XCTAssertEqual(model.queue.tracks, [b,a])
+        XCTAssertEqual(model.selectedTrack, b)
+        let bookmarks = await recorder.bookmarks
+        XCTAssertEqual(bookmarks, [Data([1]),Data([2])])
+        model.reset(); try await settle(model)
+    }
+
     private func settle(_ model: PlaybackModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while (model.isLoading || model.isCommandRunning) && ContinuousClock.now < deadline {
@@ -471,7 +552,7 @@ final class PlaybackModelTests: XCTestCase {
     }
 }
 
-private struct ModelTestFiles: PlaybackFileProviding {
+struct ModelTestFiles: PlaybackFileProviding {
     var fails = false
     var failedPath: String?
     func open(_ track: LibraryTrack, bookmark: Data) async throws -> ScopedAudioFile {
@@ -482,7 +563,7 @@ private struct ModelTestFiles: PlaybackFileProviding {
     }
 }
 
-private actor ModelTestEngine: AudioEngine {
+actor ModelTestEngine: AudioEngine {
     private var value = PlaybackSnapshot()
     private var delayLoad: Bool
     private var pending: CheckedContinuation<Void, Never>?

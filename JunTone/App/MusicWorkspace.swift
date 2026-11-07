@@ -11,6 +11,7 @@ final class MusicWorkspace {
     let library: MusicLibraryModel
     let playback: PlaybackModel
     var pendingFolderAdd = false
+    var isQueueVisible = false
     @ObservationIgnored private var observers: [AnyCancellable] = []
 
     init() {

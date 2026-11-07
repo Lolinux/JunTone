@@ -31,30 +31,15 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            LibraryImportStatusView(model: library)
-            if library.errorMessage != nil {
-                Button("操作未完成，查看详情") { manage() }
-                    .buttonStyle(.link).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 10)
+            HStack(spacing: 0) {
+                libraryPane.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                if workspace.isQueueVisible {
+                    Divider()
+                    PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
+                }
             }
-            if metadata.warningCount > 0 {
-                Text("部分歌曲信息未能完整读取，已显示可用信息。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if showExcluded {
-                HStack {
-                    Text("已排除的歌曲").font(.headline)
-                    Text("原文件保留，可选择歌曲恢复。").foregroundStyle(.secondary).font(.caption)
-                    Spacer()
-                    Button("返回音乐库") { showExcluded = false }
-                }.padding(.horizontal, 20).padding(.bottom, 12)
-            }
-            if library.summary != nil { searchBar }
-            if let error = activeSearch.errorMessage { Text(error).foregroundStyle(.red).padding(.horizontal, 20) }
             Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata())
+            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() })
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
@@ -82,6 +67,33 @@ struct WelcomeView: View {
             Text("原文件不会删除，更新曲库后也不会重新加入。可在“已排除的歌曲”中恢复。")
         }
         .onChange(of: playback.errorMessage) { if playback.errorMessage != nil { library.checkAvailability() } }
+    }
+
+    private var libraryPane: some View {
+        VStack(spacing: 0) {
+            header
+            LibraryImportStatusView(model: library)
+            if library.errorMessage != nil {
+                Button("操作未完成，查看详情") { manage() }
+                    .buttonStyle(.link).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 10)
+            }
+            if metadata.warningCount > 0 {
+                Text("部分歌曲信息未能完整读取，已显示可用信息。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if showExcluded {
+                HStack {
+                    Text("已排除的歌曲").font(.headline)
+                    Text("原文件保留，可选择歌曲恢复。").foregroundStyle(.secondary).font(.caption)
+                    Spacer()
+                    Button("返回音乐库") { showExcluded = false }
+                }.padding(.horizontal, 20).padding(.bottom, 12)
+            }
+            if library.summary != nil { searchBar }
+            if let error = activeSearch.errorMessage { Text(error).foregroundStyle(.red).padding(.horizontal, 20) }
+            Divider()
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     private func configureLibrary() {

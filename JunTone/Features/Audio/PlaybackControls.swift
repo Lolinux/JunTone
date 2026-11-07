@@ -3,6 +3,8 @@ import SwiftUI
 struct PlaybackControls: View {
     let model: PlaybackModel
     var metadata = TrackMetadata()
+    var isQueueVisible = false
+    var toggleQueue: (() -> Void)?
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
 
@@ -19,6 +21,15 @@ struct PlaybackControls: View {
                 HStack(spacing: 12) {
                     iconButton("停止", symbol: "stop.fill", enabled: model.selectedTrack != nil) { model.stop() }
                     modeMenu
+                    if let toggleQueue {
+                        Button(action: toggleQueue) {
+                            Image(systemName: "list.bullet.rectangle")
+                                .font(.system(size: 16)).frame(width: 32, height: 32)
+                                .foregroundStyle(isQueueVisible ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.borderless).help(isQueueVisible ? "隐藏播放队列" : "显示播放队列")
+                        .accessibilityLabel("播放队列").accessibilityValue(isQueueVisible ? "已展开" : "已收起")
+                    }
                     PlaybackVolumeControl(model: model)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

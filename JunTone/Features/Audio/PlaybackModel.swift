@@ -5,6 +5,7 @@ import Observation
 @Observable
 final class PlaybackModel {
     private(set) var queue = PlaybackQueue()
+    private(set) var queueID = UUID()
     var selectedTrack: LibraryTrack? { queue.current }
     var canPlayPrevious: Bool { queue.hasPrevious }
     var canPlayNext: Bool { queue.hasNext }
@@ -103,6 +104,7 @@ final class PlaybackModel {
     func play(_ track: LibraryTrack, in tracks: [LibraryTrack]? = nil, bookmark: Data) {
         let candidates = (tracks ?? [track]).filter { track.sourceID == nil || $0.sourceID == track.sourceID }
         guard queue.start(track, in: candidates) else { return }
+        queueID = UUID()
         sourceBookmarks = track.sourceID.map { [$0: bookmark] } ?? [:]
         load(track, bookmark: bookmark)
     }
@@ -110,6 +112,7 @@ final class PlaybackModel {
     func play(_ track: LibraryTrack, in tracks: [LibraryTrack], bookmarks: [String: Data]) {
         let available = tracks.filter { $0.sourceID.map { bookmarks[$0] != nil } ?? false }
         guard let source = track.sourceID, let bookmark = bookmarks[source], queue.start(track, in: available) else { return }
+        queueID = UUID()
         sourceBookmarks = bookmarks
         load(track, bookmark: bookmark)
     }
@@ -121,7 +124,7 @@ final class PlaybackModel {
         let retained = queue.tracks.filter { $0.sourceID.map { bookmarks[$0] != nil } ?? true }
         // Removing an unrelated source keeps the audible track/position; the
         // remaining queue is anchored here, with fresh shuffle history.
-        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained) }
+        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained); queueID = UUID() }
     }
 
     private func bookmark(for track: LibraryTrack) -> Data? {
@@ -133,7 +136,22 @@ final class PlaybackModel {
         guard let current = selectedTrack else { return }
         if ids.contains(current.id) { reset(); return }
         let retained = queue.tracks.filter { !ids.contains($0.id) }
-        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained) }
+        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained); queueID = UUID() }
+    }
+
+    /// Moves are synchronous UI edits, never audio commands or new playback sessions.
+    @discardableResult
+    func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int, expectedIDs: [String], queueID: UUID) -> Bool {
+        guard self.queueID == queueID, queue.tracks.map(\.id) == expectedIDs else { return false }
+        let moved = queue.move(fromOffsets: offsets, toOffset: destination)
+        if moved { AppLog.audio.info("Queue reordered: moved=\(offsets.count) destination=\(destination)") }
+        return moved
+    }
+
+    func playQueuedTrack(_ id: String) {
+        guard let track = queue.tracks.first(where: { $0.id == id }),
+              let bookmark = bookmark(for: track), queue.select(track) else { return }
+        load(track, bookmark: bookmark)
     }
 
     func next() {
@@ -217,7 +235,7 @@ final class PlaybackModel {
     private func stop(clearSelection: Bool) {
         invalidate()
         let id = session
-        if clearSelection { queue = PlaybackQueue(mode: mode); bookmark = nil }
+        if clearSelection { queue = PlaybackQueue(mode: mode); queueID = UUID(); bookmark = nil }
         snapshot = PlaybackSnapshot(state: clearSelection ? .idle : .stopped, duration: clearSelection ? 0 : snapshot.duration)
         errorMessage = nil
         isCommandRunning = true

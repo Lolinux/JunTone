@@ -1,4 +1,6 @@
-/// An in-memory snapshot of library order. Search and rescans cannot reorder it.
+import Foundation
+
+/// An in-memory playback order. Library sorting cannot change it; explicit moves can.
 struct PlaybackQueue: Equatable, Sendable {
     private(set) var tracks: [LibraryTrack] = []
     private(set) var index: Int?
@@ -36,6 +38,32 @@ struct PlaybackQueue: Equatable, Sendable {
     mutating func start(_ track: LibraryTrack, in tracks: [LibraryTrack]) -> Bool {
         guard let index = tracks.firstIndex(of: track) else { return false }
         self.tracks = tracks
+        self.index = index
+        resetShuffle()
+        return true
+    }
+
+    /// The destination is an insertion offset in the original array, as in onMove.
+    /// Remapping indices retains the current song, shuffle bag and access history.
+    @discardableResult
+    mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
+        guard !offsets.isEmpty, destination >= 0, destination <= tracks.count,
+              offsets.allSatisfy({ tracks.indices.contains($0) }) else { return false }
+        let moving = Array(offsets)
+        var order = tracks.indices.filter { !offsets.contains($0) }
+        let insertion = destination - moving.filter { $0 < destination }.count
+        order.insert(contentsOf: moving, at: insertion)
+        guard order != Array(tracks.indices) else { return false }
+        let newIndex = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+        tracks = order.map { tracks[$0] }
+        index = index.flatMap { newIndex[$0] }
+        bag = bag.compactMap { newIndex[$0] }
+        history = history.compactMap { newIndex[$0] }
+        return true
+    }
+
+    mutating func select(_ track: LibraryTrack) -> Bool {
+        guard let index = tracks.firstIndex(of: track) else { return false }
         self.index = index
         resetShuffle()
         return true

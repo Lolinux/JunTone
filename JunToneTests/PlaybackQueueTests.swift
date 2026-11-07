@@ -169,6 +169,121 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertFalse(queue.previous())
         XCTAssertEqual(queue.current, tracks[0])
     }
+
+    func testMoveDownAndUpPreservesCurrentIdentityAndChangesNext() {
+        var queue = PlaybackQueue()
+        XCTAssertTrue(queue.start(tracks[0], in: tracks))
+        XCTAssertTrue(queue.move(fromOffsets: [2], toOffset: 1))
+        XCTAssertEqual(queue.tracks, [tracks[0],tracks[2],tracks[1]])
+        XCTAssertEqual(queue.current, tracks[0])
+        XCTAssertTrue(queue.next())
+        XCTAssertEqual(queue.current, tracks[2])
+        XCTAssertTrue(queue.move(fromOffsets: [0], toOffset: 3))
+        XCTAssertEqual(queue.tracks, [tracks[2],tracks[1],tracks[0]])
+        XCTAssertEqual(queue.current, tracks[2])
+        XCTAssertEqual(queue.index, 0)
+    }
+
+    func testMovingCurrentSongAnchorsItsNewPositionInEveryMode() {
+        for mode in PlaybackMode.allCases {
+            var queue = PlaybackQueue(mode: mode)
+            XCTAssertTrue(queue.start(tracks[1], in: tracks))
+            XCTAssertTrue(queue.move(fromOffsets: [1], toOffset: 3))
+            XCTAssertEqual(queue.current, tracks[1])
+            XCTAssertEqual(queue.index, 2)
+            XCTAssertEqual(queue.mode, mode)
+            if mode == .repeatOne {
+                XCTAssertTrue(queue.advanceAfterCompletion())
+                XCTAssertEqual(queue.current, tracks[1])
+            } else if mode == .sequential {
+                XCTAssertFalse(queue.advanceAfterCompletion())
+            } else if mode == .repeatAll {
+                XCTAssertTrue(queue.advanceAfterCompletion())
+                XCTAssertEqual(queue.current, tracks[0])
+            }
+        }
+    }
+
+    func testNonContiguousBatchMovesKeepRelativeOrderAtEitherEnd() {
+        let items = (0..<6).map { LibraryTrack(relativePath: "\($0).flac") }
+        var queue = PlaybackQueue()
+        XCTAssertTrue(queue.start(items[3], in: items))
+        XCTAssertTrue(queue.move(fromOffsets: [1,4], toOffset: 6))
+        XCTAssertEqual(queue.tracks, [items[0],items[2],items[3],items[5],items[1],items[4]])
+        XCTAssertEqual(queue.current, items[3])
+        XCTAssertTrue(queue.move(fromOffsets: [4,5], toOffset: 0))
+        XCTAssertEqual(queue.tracks, [items[1],items[4],items[0],items[2],items[3],items[5]])
+        XCTAssertEqual(queue.current, items[3])
+    }
+
+    func testInvalidAndNoOpMovesPreserveTheEntireQueue() {
+        var empty = PlaybackQueue()
+        XCTAssertFalse(empty.move(fromOffsets: [0], toOffset: 0))
+        var queue = PlaybackQueue(mode: .shuffle)
+        XCTAssertTrue(queue.start(tracks[0], in: tracks))
+        let before = queue
+        for (offsets, destination) in [(IndexSet(), 0), ([3], 0), ([0], -1), ([0], 4), ([0], 0), ([0], 1), ([0,1,2], 3)] {
+            XCTAssertFalse(queue.move(fromOffsets: offsets, toOffset: destination))
+            XCTAssertEqual(queue, before)
+        }
+    }
+
+    func testShuffleBagAndHistoryFollowTrackIdentitiesAfterMove() throws {
+        let items = (0..<7).map { LibraryTrack(relativePath: "\($0).flac") }
+        var queue = PlaybackQueue(mode: .shuffle), random = SeededQueueRandom()
+        XCTAssertTrue(queue.start(items[0], in: items))
+        for _ in 0..<3 { XCTAssertTrue(queue.next(using: &random)) }
+        XCTAssertTrue(queue.previous())
+        var original = queue, originalRandom = random
+        let current = queue.current
+        XCTAssertTrue(queue.move(fromOffsets: [0,2,6], toOffset: 4))
+        XCTAssertEqual(queue.current, current)
+        // Includes existing forward history and the unvisited bag of this round.
+        for _ in 0..<4 {
+            XCTAssertTrue(original.next(using: &originalRandom))
+            XCTAssertTrue(queue.next(using: &random))
+            XCTAssertEqual(queue.current, original.current)
+        }
+        for _ in 0..<4 {
+            XCTAssertTrue(original.previous())
+            XCTAssertTrue(queue.previous())
+            XCTAssertEqual(queue.current, original.current)
+        }
+    }
+
+    func testQueueSelectionKeepsManualOrderAndRejectsMissingTrack() {
+        var queue = PlaybackQueue()
+        XCTAssertTrue(queue.start(tracks[0], in: tracks))
+        XCTAssertTrue(queue.move(fromOffsets: [2], toOffset: 0))
+        XCTAssertTrue(queue.select(tracks[1]))
+        XCTAssertEqual(queue.tracks, [tracks[2],tracks[0],tracks[1]])
+        XCTAssertEqual(queue.current, tracks[1])
+        let before = queue
+        XCTAssertFalse(queue.select(LibraryTrack(relativePath: "missing.flac")))
+        XCTAssertEqual(queue, before)
+    }
+
+    func testDragPayloadMapsSelectedIdentitiesToInsertionOffsets() throws {
+        let drag = QueueDrag(queueID: UUID(), order: ["a", "b", "c", "d"], moving: ["a","c"])
+        for destination in 0...4 { XCTAssertEqual(drag.offsets(to: destination), [0,2]) }
+    }
+
+    func testInvalidDragPayloadCannotAddressOtherOrDuplicateItems() {
+        let context = UUID()
+        XCTAssertNil(QueueDrag(queueID: context, order: ["a","b"], moving: []).offsets(to: 0))
+        XCTAssertNil(QueueDrag(queueID: context, order: ["a","b"], moving: ["missing"]).offsets(to: 0))
+        XCTAssertNil(QueueDrag(queueID: context, order: ["a","a"], moving: ["a"]).offsets(to: 0))
+        XCTAssertNil(QueueDrag(queueID: context, order: ["a","b"], moving: ["a"]).offsets(to: -1))
+        XCTAssertNil(QueueDrag(queueID: context, order: ["a","b"], moving: ["a"]).offsets(to: 3))
+    }
+
+    func testDragPayloadRoundTripsQueueIdentities() throws {
+        let drag = QueueDrag(queueID: UUID(), order: ["a","b","c"], moving: ["b","c"])
+        let received = try QueueDrag.decode(drag.encoded())
+        XCTAssertEqual(received.queueID, drag.queueID)
+        XCTAssertEqual(received.order, drag.order)
+        XCTAssertEqual(received.moving, drag.moving)
+    }
 }
 
 private struct SeededQueueRandom: RandomNumberGenerator {
