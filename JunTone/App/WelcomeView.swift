@@ -6,7 +6,14 @@ struct WelcomeView: View {
     private var playback: PlaybackModel { workspace.playback }
     @State private var metadata: TrackMetadataModel
     @State private var search: LibrarySearchModel
+    @State private var excludedSearch: LibrarySearchModel
     @State private var selectedSource: String?
+    @State private var selectedTracks: Set<String> = []
+    @State private var sortOrder = [LibraryTableData.titleOrder]
+    @State private var showExcluded = false
+    @State private var showSourceColumn = false
+    @State private var pendingExclusion: [LibraryTrack] = []
+    @State private var rows: [LibraryTableRow] = []
     @Environment(\.openWindow) private var openWindow
     @FocusState private var isSearchFocused: Bool
 
@@ -14,10 +21,12 @@ struct WelcomeView: View {
         self.workspace = workspace
         _metadata = State(initialValue: TrackMetadataModel(service: workspace.metadata))
         _search = State(initialValue: LibrarySearchModel(index: MusicLibrarySearch(index: workspace.index)))
+        _excludedSearch = State(initialValue: LibrarySearchModel(index: MusicLibrarySearch(index: workspace.index, excludedOnly: true)))
     }
 
-    private var visibleTracks: [LibraryTrack] { search.results.filter { selectedSource == nil || $0.sourceID == selectedSource } }
-    private var sourceTracks: [LibraryTrack] { library.library.tracks.filter { selectedSource == nil || $0.sourceID == selectedSource } }
+    private var activeSearch: LibrarySearchModel { showExcluded ? excludedSearch : search }
+    private var visibleTracks: [LibraryTrack] { activeSearch.results.filter { selectedSource == nil || $0.sourceID == selectedSource } }
+    private var sourceTracks: [LibraryTrack] { library.library.tracks.filter { library.library.excludedIDs.contains($0.id) == showExcluded && (selectedSource == nil || $0.sourceID == selectedSource) } }
     private var unavailableCount: Int { library.folders.filter { !$0.state.canPlay }.count }
 
     var body: some View {
@@ -25,15 +34,23 @@ struct WelcomeView: View {
             header
             LibraryImportStatusView(model: library)
             if library.errorMessage != nil {
-                Button("部分文件夹未能更新，查看详情") { manage() }
+                Button("操作未完成，查看详情") { manage() }
                     .buttonStyle(.link).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 10)
             }
             if metadata.warningCount > 0 {
                 Text("部分歌曲信息未能完整读取，已显示可用信息。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if showExcluded {
+                HStack {
+                    Text("已排除的歌曲").font(.headline)
+                    Text("原文件保留，可选择歌曲恢复。").foregroundStyle(.secondary).font(.caption)
+                    Spacer()
+                    Button("返回音乐库") { showExcluded = false }
+                }.padding(.horizontal, 20).padding(.bottom, 12)
+            }
             if library.summary != nil { searchBar }
-            if let error = search.errorMessage { Text(error).foregroundStyle(.red).padding(.horizontal, 20) }
+            if let error = activeSearch.errorMessage { Text(error).foregroundStyle(.red).padding(.horizontal, 20) }
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -43,15 +60,54 @@ struct WelcomeView: View {
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
         .task {
             library.restoreIfNeeded()
-            metadata.load(library.summary)
-            search.configure(library.summary)
+            configureLibrary()
         }
         .onChange(of: library.revision) {
-            metadata.load(library.summary)
-            search.configure(library.summary)
+            configureLibrary()
             if let selectedSource, !library.folders.contains(where: { $0.id == selectedSource }) { self.selectedSource = nil }
         }
+        .onChange(of: activeSearch.results) { rebuildRows() }
+        .onChange(of: sortOrder) { rebuildRows() }
+        .onChange(of: selectedSource) { selectedTracks = []; rebuildRows() }
+        .onChange(of: showExcluded) {
+            let query = showExcluded ? search.query : excludedSearch.query
+            activeSearch.query = query
+            selectedTracks = []
+            rebuildRows()
+        }
+        .confirmationDialog("从音乐库排除所选的 \(pendingExclusion.count) 首歌曲？", isPresented: Binding(get: { !pendingExclusion.isEmpty }, set: { if !$0 { pendingExclusion = [] } }), titleVisibility: .visible) {
+            Button("排除歌曲", role: .destructive) { library.setExcluded(pendingExclusion, true) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("原文件不会删除，更新曲库后也不会重新加入。可在“已排除的歌曲”中恢复。")
+        }
         .onChange(of: playback.errorMessage) { if playback.errorMessage != nil { library.checkAvailability() } }
+    }
+
+    private func configureLibrary() {
+        metadata.load(library.summary)
+        search.configure(library.summary)
+        excludedSearch.configure(library.library.summary(excluded: true))
+        rebuildRows()
+    }
+
+    private func rebuildRows() {
+        rows = LibraryTableData.rows(visibleTracks, in: library.library, order: sortOrder)
+        selectedTracks.formIntersection(rows.map(\.id))
+    }
+
+    private func play(_ id: String, selected: Set<String>?) {
+        let tracks = LibraryTableData.playable(rows, selected: selected)
+        guard let track = tracks.first(where: { $0.id == id }) else { return }
+        playback.play(track, in: tracks, bookmarks: library.playbackBookmarks)
+    }
+
+    private func exclude(_ ids: Set<String>) {
+        pendingExclusion = rows.filter { ids.contains($0.id) }.map(\.track)
+    }
+
+    private func restore(_ ids: Set<String>) {
+        library.setExcluded(rows.filter { ids.contains($0.id) }.map(\.track), false)
     }
 
     private func sourceName(_ folder: MusicFolder) -> String {
@@ -90,6 +146,12 @@ struct WelcomeView: View {
             Button("管理文件夹", systemImage: "folder.badge.gearshape") { manage() }
             Button("更新音乐库", systemImage: "arrow.clockwise") { library.rescan() }
                 .labelStyle(.iconOnly).help("更新音乐库").disabled(library.isWorking || library.folders.isEmpty)
+            Menu {
+                Button("已排除的歌曲") { showExcluded = true }
+                Divider()
+                Toggle("显示来源列", isOn: $showSourceColumn)
+            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多曲库操作")
         }.padding(20)
     }
 
@@ -97,11 +159,11 @@ struct WelcomeView: View {
         HStack {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("搜索歌曲或艺术家", text: $search.query)
+                TextField("搜索歌曲或艺术家", text: Binding(get: { activeSearch.query }, set: { activeSearch.query = $0 }))
                     .textFieldStyle(.plain).focused($isSearchFocused)
                     .accessibilityLabel("搜索歌曲或艺术家").help("支持中文、拼音和首字母搜索")
-                if !search.query.isEmpty {
-                    Button { search.query = ""; isSearchFocused = true } label: {
+                if !activeSearch.query.isEmpty {
+                    Button { activeSearch.query = ""; isSearchFocused = true } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }.buttonStyle(.plain).help("清除搜索").accessibilityLabel("清除搜索")
                 }
@@ -111,7 +173,7 @@ struct WelcomeView: View {
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(isSearchFocused ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSearchFocused ? 2 : 1) }
             .frame(maxWidth: 320)
             Spacer(minLength: 16)
-            Text(search.isSearching ? "搜索中…" : search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "共 \(sourceTracks.count) 首" : "\(visibleTracks.count) / \(sourceTracks.count) 首")
+            Text(activeSearch.isSearching ? "搜索中…" : activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "共 \(sourceTracks.count) 首" : "\(visibleTracks.count) / \(sourceTracks.count) 首")
                 .foregroundStyle(.secondary).monospacedDigit()
         }.padding(.horizontal, 20).padding(.bottom, 12)
     }
@@ -127,49 +189,10 @@ struct WelcomeView: View {
                 actions: { Button("添加音乐文件夹…") { manage(add: true) }.buttonStyle(.borderedProminent) }
             }
         } else if visibleTracks.isEmpty {
-            ContentUnavailableView(search.query.isEmpty ? "还没有歌曲" : "没有匹配的歌曲", systemImage: search.query.isEmpty ? "music.note" : "magnifyingglass", description: Text(search.query.isEmpty ? "添加音乐文件夹，或更新现有位置。目前支持 FLAC 歌曲。" : "换个关键词试试，或清除搜索查看全部歌曲。"))
+            let isFiltering = !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (showExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: showExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "换个关键词试试，或清除搜索。" : (showExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(visibleTracks) { track in
-                        let folder = library.folders.first { $0.id == track.sourceID }
-                        let information = metadata.value(for: track)
-                        Button {
-                            let queue = sourceTracks.filter { $0.sourceID.map { library.playbackBookmarks[$0] != nil } ?? false }
-                            playback.play(track, in: queue, bookmarks: library.playbackBookmarks)
-                        } label: {
-                            MusicTrackRow(track: track, information: information, folder: folder, sourceLabel: folder.map(sourceName) ?? "", showSource: selectedSource == nil && library.folders.count > 1, isSelected: playback.selectedTrack == track)
-                        }
-                        .buttonStyle(.plain).disabled(folder?.state.canPlay != true)
-                        .accessibilityLabel("\(information.displayTitle(for: track))，艺术家：\(information.displayArtist)，文件夹：\(folder?.name ?? "")")
-                        .accessibilityValue(folder?.state.canPlay == true ? "可播放" : "\(folder?.state.title ?? "暂不可用")，已保留歌曲信息")
-                    }
-                }.padding(12)
-            }
+            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, selection: $selectedTracks, sortOrder: $sortOrder, play: play, exclude: exclude, restore: restore)
         }
-    }
-}
-
-private struct MusicTrackRow: View {
-    let track: LibraryTrack
-    let information: TrackMetadata
-    let folder: MusicFolder?
-    let sourceLabel: String
-    let showSource: Bool
-    let isSelected: Bool
-    var body: some View {
-        HStack(spacing: 12) {
-            AlbumArtwork(data: information.artwork, size: 40)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(information.displayTitle(for: track)).lineLimit(1)
-                Text(information.displayArtist + (showSource ? " · \(sourceLabel)" : ""))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            if folder?.state.canPlay != true { Text(folder?.state.title ?? "暂不可用").font(.caption).foregroundStyle(.secondary) }
-            Text(information.displayAlbum).foregroundStyle(.secondary).lineLimit(1).frame(width: 160, alignment: .leading)
-        }
-        .padding(12).contentShape(Rectangle())
-        .background(isSelected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
 }

@@ -29,10 +29,16 @@ struct MusicLibrarySnapshot: Equatable, Sendable {
     var folders: [MusicFolder] = []
     var tracks: [LibraryTrack] = []
     var metadata: [String: TrackMetadata] = [:]
+    var excludedIDs: Set<String> = []
     var revision: String { folders.map { "\($0.id):\($0.revision)" }.joined(separator: "|") }
     var summary: LibraryFolderSummary? {
         guard !folders.isEmpty else { return nil }
-        return LibraryFolderSummary(name: "音乐库", scan: FolderScanResult(flacCount: tracks.count, skippedItemCount: 0, tracks: tracks), indexedMetadata: metadata, indexRevision: revision)
+        return summary(excluded: false)
+    }
+    func summary(excluded: Bool) -> LibraryFolderSummary? {
+        guard !folders.isEmpty else { return nil }
+        let items = tracks.filter { excludedIDs.contains($0.id) == excluded }
+        return LibraryFolderSummary(name: "音乐库", scan: FolderScanResult(flacCount: items.count, skippedItemCount: 0, tracks: items), indexedMetadata: metadata, indexRevision: revision)
     }
     var playbackBookmarks: [String: Data] {
         Dictionary(uniqueKeysWithValues: folders.filter { $0.state.canPlay }.map { ($0.id, $0.bookmark) })
@@ -45,11 +51,13 @@ protocol LibrarySearching: Sendable {
 
 struct MusicLibrarySearch: LibrarySearching {
     let index: SQLiteLibraryIndex
-    func search(_ query: String, revision: String) async throws -> [LibraryTrack] { try await index.searchLibrary(query, revision: revision) }
+    var excludedOnly = false
+    func search(_ query: String, revision: String) async throws -> [LibraryTrack] { try await index.searchLibrary(query, revision: revision, excludedOnly: excludedOnly) }
 }
 
 enum MusicLibraryAction: Sendable {
     case restore, checkAvailability, add([URL]), update(String?), remove(String), reauthorize(String, URL)
+    case setExcluded([LibraryTrack], Bool)
 }
 
 struct MusicLibraryResult: Sendable {

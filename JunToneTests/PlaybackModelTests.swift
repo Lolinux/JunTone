@@ -414,6 +414,37 @@ final class PlaybackModelTests: XCTestCase {
         model.reset(); try await settle(model)
     }
 
+    func testExcludingOtherQueueItemsPreservesPlaybackAndCurrentExclusionStops() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data([1]))
+        try await settle(model)
+        model.togglePlayback(); try await settle(model)
+        model.seek(to: 30); try await settle(model)
+        model.excludeTracks([tracks[1].id])
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        XCTAssertEqual(model.snapshot.state, .paused)
+        XCTAssertEqual(model.snapshot.position, 30)
+        XCTAssertFalse(model.queue.tracks.contains(tracks[1]))
+        model.excludeTracks([tracks[0].id])
+        try await settle(model)
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(model.snapshot.state, .idle)
+    }
+
+    func testExcludingCurrentTrackDuringLoadPreventsLatePlayback() async throws {
+        let engine = ModelTestEngine(delayLoad: true)
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], bookmark: Data([1]))
+        await engine.waitForLoad()
+        model.excludeTracks([tracks[0].id])
+        await engine.finishLoad()
+        try await settle(model)
+        for _ in 0..<10 { await Task.yield() }
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 0)
+        XCTAssertNil(model.selectedTrack)
+    }
+
     private func settle(_ model: PlaybackModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while (model.isLoading || model.isCommandRunning) && ContinuousClock.now < deadline {

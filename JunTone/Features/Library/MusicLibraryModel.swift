@@ -18,6 +18,7 @@ final class MusicLibraryModel: LibraryImportPresenting {
 
     @ObservationIgnored private let service: any MusicLibraryServing
     @ObservationIgnored private let sourcesChanged: (@MainActor ([String: Data]) -> Void)?
+    @ObservationIgnored private let tracksExcluded: (@MainActor (Set<String>) -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var requestID = UUID()
     @ObservationIgnored private var didRestore = false
@@ -25,9 +26,10 @@ final class MusicLibraryModel: LibraryImportPresenting {
     @ObservationIgnored private var isCheckingAvailability = false
     @ObservationIgnored private var pendingAction: MusicLibraryAction?
 
-    init(service: any MusicLibraryServing, sourcesChanged: (@MainActor ([String: Data]) -> Void)? = nil) {
+    init(service: any MusicLibraryServing, sourcesChanged: (@MainActor ([String: Data]) -> Void)? = nil, tracksExcluded: (@MainActor (Set<String>) -> Void)? = nil) {
         self.service = service
         self.sourcesChanged = sourcesChanged
+        self.tracksExcluded = tracksExcluded
     }
     deinit { task?.cancel() }
 
@@ -36,6 +38,7 @@ final class MusicLibraryModel: LibraryImportPresenting {
     func rescan(_ id: String? = nil) { perform(.update(id)) }
     func remove(_ id: String) { perform(.remove(id)) }
     func reauthorize(_ id: String, url: URL) { perform(.reauthorize(id, url)) }
+    func setExcluded(_ tracks: [LibraryTrack], _ excluded: Bool) { perform(.setExcluded(tracks, excluded)) }
     func checkAvailability() {
         if isWorking { pendingAvailabilityCheck = true; return }
         perform(.checkAvailability)
@@ -49,6 +52,7 @@ final class MusicLibraryModel: LibraryImportPresenting {
         library = snapshot
         revision &+= 1
         if previous != snapshot.playbackBookmarks { sourcesChanged?(snapshot.playbackBookmarks) }
+        tracksExcluded?(snapshot.excludedIDs)
     }
 
     private func perform(_ action: MusicLibraryAction) {
@@ -67,6 +71,7 @@ final class MusicLibraryModel: LibraryImportPresenting {
         case .update(let source): operation = .rescan; workingSourceID = source
         case .reauthorize(let source, _): operation = .rescan; workingSourceID = source
         case .remove(let source): operation = nil; workingSourceID = source; activity = nil
+        case .setExcluded: operation = nil; activity = nil
         case .checkAvailability: operation = nil
         }
         if let operation { activity = LibraryImportActivity(operation: operation, progress: operation == .restore ? .restoring : .enumerating) }

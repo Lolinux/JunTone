@@ -19,6 +19,8 @@ final class MusicWorkspace {
         let playback = PlaybackModel(preferences: PlaybackModePreferences(), volumePreferences: PlaybackVolumePreferences())
         let library = MusicLibraryModel(service: MusicLibraryService(index: index, metadata: metadata), sourcesChanged: { [weak playback] bookmarks in
             playback?.reconcileSources(bookmarks)
+        }, tracksExcluded: { [weak playback] ids in
+            playback?.excludeTracks(ids)
         })
         self.index = index; self.metadata = metadata
         self.playback = playback; self.library = library

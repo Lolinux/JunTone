@@ -55,6 +55,22 @@ final class MusicLibraryModelTests: XCTestCase {
         XCTAssertNil(model.activity?.scanReport)
     }
 
+    func testExclusionsArePublishedWithoutDependingOnTheMainWindow() async throws {
+        var excluded: Set<String> = []
+        let model = MusicLibraryModel(service: ControlledMusicLibrary(), tracksExcluded: { excluded = $0 })
+        model.add([URL(fileURLWithPath: "/test/a")])
+        try await waitUntil { !model.isWorking }
+        let track = try XCTUnwrap(model.library.tracks.first)
+        model.setExcluded([track], true)
+        try await waitUntil { !model.isWorking }
+        XCTAssertEqual(excluded, [track.id])
+        XCTAssertTrue(model.summary?.scan.tracks.isEmpty == true)
+        model.setExcluded([track], false)
+        try await waitUntil { !model.isWorking }
+        XCTAssertTrue(excluded.isEmpty)
+        XCTAssertEqual(model.summary?.scan.tracks, [track])
+    }
+
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while !predicate() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
@@ -92,6 +108,9 @@ private actor ControlledMusicLibrary: MusicLibraryServing {
             }
         case .reauthorize:
             return MusicLibraryResult(snapshot: current, report: LibraryScanReport(added: 1, refreshed: 0, removed: 0, reused: 0))
+        case .setExcluded(let tracks, let excluded):
+            if excluded { current.excludedIDs.formUnion(tracks.map(\.id)) }
+            else { current.excludedIDs.subtract(tracks.map(\.id)) }
         default: break
         }
         return MusicLibraryResult(snapshot: current)

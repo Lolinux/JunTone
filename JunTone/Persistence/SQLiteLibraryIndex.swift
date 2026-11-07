@@ -222,7 +222,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         try withConnection { database in
             try transaction(database, begin: "BEGIN") {
                 var result = MusicLibrarySnapshot()
-                try statement("SELECT id,name,bookmark,revision,location,volume_id,status,(SELECT count(*) FROM tracks WHERE source_id=library_root.id) FROM library_root ORDER BY position,id", database) { row in
+                try statement("SELECT id,name,bookmark,revision,location,volume_id,status,(SELECT count(*) FROM tracks t WHERE source_id=library_root.id AND NOT EXISTS(SELECT 1 FROM excluded_tracks e WHERE e.source_id=t.source_id AND e.relative_path=t.relative_path)) FROM library_root ORDER BY position,id", database) { row in
                     while true {
                         try Task.checkCancellation()
                         let status = sqlite3_step(row)
@@ -242,12 +242,21 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         result.metadata[track.id] = TrackMetadata(title: text(row,2), artist: text(row,3), album: text(row,4), artwork: blob(row,5), hasReadWarning: sqlite3_column_int(row,6) != 0)
                     }
                 }
+                try statement("SELECT source_id,relative_path FROM excluded_tracks", database) { row in
+                    while true {
+                        try Task.checkCancellation()
+                        let status = sqlite3_step(row)
+                        if status == SQLITE_DONE { break }
+                        guard status == SQLITE_ROW, let source = text(row,0), let path = text(row,1), validPath(path) else { throw LibraryIndexError.invalidRecord }
+                        result.excludedIDs.insert(LibraryTrack(relativePath: path, sourceID: source).id)
+                    }
+                }
                 return result
             }
         }
     }
 
-    func searchLibrary(_ query: String, revision: String) throws -> [LibraryTrack] {
+    func searchLibrary(_ query: String, revision: String, excludedOnly: Bool = false) throws -> [LibraryTrack] {
         try withConnection { database in
             try transaction(database, begin: "BEGIN") {
                 var tokens: [String] = []
@@ -260,9 +269,10 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                     }
                 }
                 guard tokens.joined(separator: "|") == revision else { return [] }
-                return try statement("SELECT t.relative_path,t.source_id FROM tracks t JOIN library_root r ON t.source_id=r.id WHERE instr(lower(display_title),lower(?1))>0 OR instr(lower(coalesce(artist,'未知艺术家')),lower(?1))>0 OR (?2<>'' AND (instr(title_pinyin,?2)>0 OR instr(title_initials,?2)>0 OR instr(artist_pinyin,?2)>0 OR instr(artist_initials,?2)>0)) ORDER BY r.position,r.id,t.position", database) { row in
+                return try statement("SELECT t.relative_path,t.source_id FROM tracks t JOIN library_root r ON t.source_id=r.id WHERE (instr(lower(display_title),lower(?1))>0 OR instr(lower(coalesce(artist,'未知艺术家')),lower(?1))>0 OR (?2<>'' AND (instr(title_pinyin,?2)>0 OR instr(title_initials,?2)>0 OR instr(artist_pinyin,?2)>0 OR instr(artist_initials,?2)>0))) AND EXISTS(SELECT 1 FROM excluded_tracks e WHERE e.source_id=t.source_id AND e.relative_path=t.relative_path)=?3 ORDER BY r.position,r.id,t.position", database) { row in
                     try bind(query.trimmingCharacters(in: .whitespacesAndNewlines), to: 1, row, database)
                     try bind(RomanizedSearchKey.query(query), to: 2, row, database)
+                    try check(sqlite3_bind_int(row, 3, excludedOnly ? 1 : 0), database)
                     var tracks: [LibraryTrack] = []
                     while true {
                         try Task.checkCancellation()
@@ -303,6 +313,37 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         }
     }
 
+    /// Exclusions outlive track refresh/deletion, but belong to a source. Only
+    /// existing tracks can be excluded; clearing a source cascades its exclusions.
+    func setExcluded(_ tracks: [LibraryTrack], excluded: Bool) throws {
+        try withConnection { database in
+            try transaction(database, begin: "BEGIN IMMEDIATE") {
+                var changedSources: Set<String> = []
+                for track in tracks {
+                    try Task.checkCancellation()
+                    guard let source = track.sourceID, validPath(track.relativePath) else { throw LibraryIndexError.invalidRecord }
+                    let sql = excluded
+                        ? "INSERT OR IGNORE INTO excluded_tracks SELECT source_id,relative_path FROM tracks WHERE source_id=? AND relative_path=?"
+                        : "DELETE FROM excluded_tracks WHERE source_id=? AND relative_path=?"
+                    try statement(sql, database) { row in
+                        try bind(source, to: 1, row, database)
+                        try bind(track.relativePath, to: 2, row, database)
+                        try check(sqlite3_step(row), expected: SQLITE_DONE, database)
+                    }
+                    if sqlite3_changes(database) > 0 { changedSources.insert(source) }
+                }
+                for source in changedSources {
+                    try statement("UPDATE library_root SET revision=? WHERE id=?", database) { row in
+                        try bind(UUID().uuidString, to: 1, row, database)
+                        try bind(source, to: 2, row, database)
+                        try check(sqlite3_step(row), expected: SQLITE_DONE, database)
+                    }
+                }
+                try Task.checkCancellation()
+            }
+        }
+    }
+
     func needsLegacyImport() throws -> Bool {
         try withConnection { database in
             try statement("SELECT legacy_checked FROM library_state WHERE id=1", database) { row in
@@ -330,13 +371,14 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
             try check(sqlite3_step(row), expected: SQLITE_ROW, database)
             return sqlite3_column_int(row, 0)
         }
-        guard version <= 4 else { throw LibraryIndexError.unsupportedVersion }
+        guard version <= 5 else { throw LibraryIndexError.unsupportedVersion }
         if version == 0 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
                 try createSourceTables(database)
                 try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
                 try execute("INSERT INTO library_state VALUES(1, 0)", database)
-                try execute("PRAGMA user_version=4", database)
+                try createExclusionTable(database)
+                try execute("PRAGMA user_version=5", database)
             }
         } else if version < 4 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
@@ -355,10 +397,21 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
                 try execute("INSERT INTO library_state VALUES(1, 1)", database)
                 try Task.checkCancellation()
-                try execute("PRAGMA user_version=4", database)
+                try createExclusionTable(database)
+                try execute("PRAGMA user_version=5", database)
+            }
+        } else if version == 4 {
+            try transaction(database, begin: "BEGIN IMMEDIATE") {
+                try createExclusionTable(database)
+                try Task.checkCancellation()
+                try execute("PRAGMA user_version=5", database)
             }
         }
         return try body(database)
+    }
+
+    private func createExclusionTable(_ database: OpaquePointer) throws {
+        try execute("CREATE TABLE excluded_tracks(source_id TEXT NOT NULL, relative_path TEXT NOT NULL, PRIMARY KEY(source_id,relative_path), FOREIGN KEY(source_id) REFERENCES library_root(id) ON DELETE CASCADE)", database)
     }
 
     private func createSourceTables(_ database: OpaquePointer) throws {

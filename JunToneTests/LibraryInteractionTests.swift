@@ -1,0 +1,174 @@
+import SQLite3
+import XCTest
+@testable import JunTone
+
+final class LibraryInteractionTests: XCTestCase {
+    private func database() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        return root.appending(path: "library.sqlite")
+    }
+
+    func testExclusionsAreSourceScopedAndSearchableOnlyInRecovery() async throws {
+        let url = try database()
+        let a = SQLiteLibraryIndex(fileURL: url, sourceID: "a")
+        let b = SQLiteLibraryIndex(fileURL: url, sourceID: "b")
+        _ = try await a.replace(indexFixture())
+        _ = try await b.replace(indexFixture())
+        let hidden = LibraryTrack(relativePath: "one.flac", sourceID: "a")
+        let before = try await a.librarySnapshot()
+        try await a.setExcluded([hidden], excluded: true)
+        let after = try await a.librarySnapshot()
+        XCTAssertEqual(after.tracks, before.tracks)
+        XCTAssertEqual(after.metadata, before.metadata)
+        XCTAssertEqual(after.excludedIDs, [hidden.id])
+        XCTAssertEqual(after.summary?.scan.tracks.count, 7)
+        XCTAssertEqual(after.summary(excluded: true)?.scan.tracks, [hidden])
+        XCTAssertEqual(after.folders.map(\.trackCount), [3,4])
+        let visible = try await a.searchLibrary("第一首", revision: after.revision)
+        let recovery = try await a.searchLibrary("第一首", revision: after.revision, excludedOnly: true)
+        XCTAssertEqual(visible.map(\.sourceID), ["b"])
+        XCTAssertEqual(recovery, [hidden])
+        let stale = try await a.searchLibrary("第一首", revision: before.revision)
+        XCTAssertTrue(stale.isEmpty)
+        XCTAssertEqual(after.folders[1].revision, before.folders[1].revision)
+    }
+
+    func testExclusionsSurviveReopenRefreshAndTemporarilyMissingPaths() async throws {
+        let url = try database()
+        let index = SQLiteLibraryIndex(fileURL: url)
+        _ = try await index.replace(indexFixture())
+        let hidden = LibraryTrack(relativePath: "one.flac", sourceID: "primary")
+        try await index.setExcluded([hidden], excluded: true)
+        // Scoped load must retain all tracks/fingerprints for incremental scans.
+        let raw = try requireIndexed(try await index.load())
+        XCTAssertEqual(raw.scan.tracks.count, 4)
+        _ = try await index.update(raw, reusing: Set(raw.scan.tracks.map(\.id)), expectedRevision: try XCTUnwrap(raw.indexRevision))
+        _ = try await index.replace(indexFixture(paths: []))
+        _ = try await SQLiteLibraryIndex(fileURL: url).replace(indexFixture())
+        let reopened = try await index.librarySnapshot()
+        XCTAssertEqual(reopened.excludedIDs, [hidden.id])
+        XCTAssertFalse(reopened.summary?.scan.tracks.contains(hidden) ?? true)
+        try await index.setExcluded([hidden], excluded: false)
+        let restored = try await SQLiteLibraryIndex(fileURL: url).librarySnapshot()
+        XCTAssertTrue(restored.excludedIDs.isEmpty)
+        XCTAssertEqual(restored.summary?.scan.tracks.count, 4)
+    }
+
+    func testBatchExclusionIsAtomicAndDuplicateRequestsDoNotChangeRevision() async throws {
+        let index = SQLiteLibraryIndex(fileURL: try database())
+        _ = try await index.replace(indexFixture())
+        let before = try await index.librarySnapshot()
+        do {
+            try await index.setExcluded([before.tracks[0], LibraryTrack(relativePath: "../bad", sourceID: "primary")], excluded: true)
+            XCTFail("Invalid path must roll back the whole batch")
+        } catch { XCTAssertEqual(error as? LibraryIndexError, .invalidRecord) }
+        let unchanged = try await index.librarySnapshot()
+        XCTAssertEqual(unchanged, before)
+        try await index.setExcluded(Array(before.tracks.prefix(2)), excluded: true)
+        let hidden = try await index.librarySnapshot()
+        try await index.setExcluded(Array(before.tracks.prefix(2)), excluded: true)
+        let repeated = try await index.librarySnapshot()
+        XCTAssertEqual(repeated, hidden)
+    }
+
+    func testRemovingSourceAlsoRemovesItsExclusions() async throws {
+        let index = SQLiteLibraryIndex(fileURL: try database(), sourceID: "a")
+        _ = try await index.replace(indexFixture())
+        let before = try await index.librarySnapshot()
+        try await index.setExcluded(before.tracks, excluded: true)
+        try await index.removeFolder("a")
+        let removed = try await index.librarySnapshot()
+        XCTAssertTrue(removed.excludedIDs.isEmpty)
+        _ = try await index.replace(indexFixture())
+        let readded = try await index.librarySnapshot()
+        XCTAssertEqual(readded.summary?.scan.tracks.count, 4)
+    }
+
+    func testVersionFourMigrationPreservesAllExistingSourceData() async throws {
+        let url = try database()
+        let index = SQLiteLibraryIndex(fileURL: url)
+        _ = try await index.replace(indexFixture())
+        let before = try await index.librarySnapshot()
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE excluded_tracks; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        let after = try await SQLiteLibraryIndex(fileURL: url).librarySnapshot()
+        XCTAssertEqual(after, before)
+    }
+
+    func testExclusionSurvivesActualIncrementalScanAndReauthorization() async throws {
+        let url = try database(), music = url.deletingLastPathComponent().appending(path: "music")
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+        for name in ["one", "two"] {
+            try MetadataTestFixtures.writeFLAC(to: music.appending(path: name + ".flac"), tags: ["TITLE": name])
+        }
+        let index = SQLiteLibraryIndex(fileURL: url), access = MultiFolderAccess()
+        let service = MusicLibraryService(index: index, access: access, metadata: TrackMetadataService(files: PlaybackFileAccess(access: access)))
+        let initial = try await service.perform(.add([music]), progress: nil, changed: nil)
+        let track = try XCTUnwrap(initial.snapshot.tracks.first)
+        _ = try await service.perform(.setExcluded([track], true), progress: nil, changed: nil)
+        let rescanned = try await service.perform(.update(nil), progress: nil, changed: nil)
+        XCTAssertEqual(rescanned.report?.readCount, 0)
+        XCTAssertEqual(rescanned.report?.reused, 2)
+        XCTAssertEqual(rescanned.snapshot.summary?.scan.tracks.count, 1)
+        let renewed = try await service.perform(.reauthorize(try XCTUnwrap(track.sourceID), music), progress: nil, changed: nil)
+        XCTAssertEqual(renewed.snapshot.summary?.scan.tracks.count, 1)
+        XCTAssertEqual(renewed.snapshot.excludedIDs, [track.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: music.appending(path: track.relativePath).path))
+        XCTAssertEqual(access.starts, access.stops)
+    }
+
+    func testFailedVersionFourMigrationLeavesOldVersionAndSourcesIntact() async throws {
+        let url = try database(), index = SQLiteLibraryIndex(fileURL: url)
+        _ = try await index.replace(indexFixture())
+        let before = try await index.load()
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        do { _ = try await index.librarySnapshot(); XCTFail("Conflicting migration table must fail") }
+        catch { XCTAssertEqual(error as? LibraryIndexError, .databaseUnavailable) }
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        var row: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &row, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(row,0), 4)
+        sqlite3_finalize(row)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=5", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        let after = try await index.load()
+        XCTAssertEqual(after, before)
+    }
+
+    func testGlobalNaturalSortingIgnoresFolderInsertionAndHasStableTies() {
+        let a = LibraryTrack(relativePath: "z.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "a.flac", sourceID: "b")
+        let c = LibraryTrack(relativePath: "c.flac", sourceID: "a")
+        let library = MusicLibrarySnapshot(tracks: [a,b,c], metadata: [a.id: TrackMetadata(title: "Track 10"), b.id: TrackMetadata(title: "Track 2"), c.id: TrackMetadata(title: "Track 2")])
+        let first = LibraryTableData.rows([a,b,c], in: library, order: [LibraryTableData.titleOrder])
+        let second = LibraryTableData.rows([c,a,b], in: library, order: [LibraryTableData.titleOrder])
+        XCTAssertEqual(first.map(\.id), second.map(\.id))
+        XCTAssertEqual(first.last?.id, a.id)
+        var descending = LibraryTableData.titleOrder
+        descending.order = .reverse
+        XCTAssertEqual(LibraryTableData.rows([a,b,c], in: library, order: [descending]).first?.id, a.id)
+    }
+
+    func testArtistAndAlbumSortingUseTagsRatherThanFilePaths() {
+        let a = LibraryTrack(relativePath: "a.flac"), b = LibraryTrack(relativePath: "z.flac")
+        let library = MusicLibrarySnapshot(tracks: [a,b], metadata: [a.id: TrackMetadata(title: "Song", artist: "Z", album: "A"), b.id: TrackMetadata(title: "Song", artist: "A", album: "Z")])
+        XCTAssertEqual(LibraryTableData.rows([a,b], in: library, order: [KeyPathComparator(\.artist)]).first?.id, b.id)
+        XCTAssertEqual(LibraryTableData.rows([a,b], in: library, order: [KeyPathComparator(\.album)]).first?.id, a.id)
+    }
+
+    func testPlaybackUsesDisplayedResultOrderAndSelectedSubsetSkippingOffline() {
+        let tracks = (0..<4).map { LibraryTrack(relativePath: "\($0).flac", sourceID: "a") }
+        let rows = tracks.enumerated().map { index, track in LibraryTableRow(track: track, metadata: TrackMetadata(), source: "a", state: index == 1 ? .offline : .available) }
+        XCTAssertEqual(LibraryTableData.playable(rows), [tracks[0],tracks[2],tracks[3]])
+        XCTAssertEqual(LibraryTableData.playable(rows, selected: [tracks[1].id, tracks[3].id, tracks[0].id]), [tracks[0],tracks[3]])
+        XCTAssertEqual(LibraryTableData.playable(Array(rows.reversed()), selected: [tracks[3].id,tracks[0].id]), [tracks[3],tracks[0]])
+    }
+}

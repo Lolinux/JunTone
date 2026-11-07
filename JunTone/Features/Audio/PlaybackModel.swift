@@ -129,6 +129,13 @@ final class PlaybackModel {
         return bookmark
     }
 
+    func excludeTracks(_ ids: Set<String>) {
+        guard let current = selectedTrack else { return }
+        if ids.contains(current.id) { reset(); return }
+        let retained = queue.tracks.filter { !ids.contains($0.id) }
+        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained) }
+    }
+
     func next() {
         guard queue.next(), let track = queue.current, let bookmark = bookmark(for: track) else { return }
         load(track, bookmark: bookmark)

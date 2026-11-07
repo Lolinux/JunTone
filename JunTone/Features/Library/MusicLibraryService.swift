@@ -53,6 +53,8 @@ actor MusicLibraryService: MusicLibraryServing {
             try await checkAll()
         case .remove(let id):
             try await index.removeFolder(id)
+        case .setExcluded(let tracks, let excluded):
+            try await index.setExcluded(tracks, excluded: excluded)
         case .add(let urls):
             try await checkAll()
             // Parent locations first makes a batch's overlap handling predictable.

@@ -38,7 +38,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         var statement: OpaquePointer?
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &statement, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(statement, 0), 4)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 5)
         sqlite3_finalize(statement)
         let reopened = try requireIndexed(try await SQLiteLibraryIndex(fileURL: url).load())
         XCTAssertEqual(reopened, restored)
