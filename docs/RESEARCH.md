@@ -238,3 +238,9 @@ Apple 的 [TableRowContent.itemProvider](https://developer.apple.com/documentati
 参考 Apple [批量插入行](https://developer.apple.com/documentation/appkit/nstableview/insertrows(at:withanimation:))、[批量更新](https://developer.apple.com/documentation/appkit/nstableview/endupdates()) 与 [表格更新接口](https://developer.apple.com/documentation/appkit/nstableview)：数据源先更新最终数组，再批量 removeRows/insertRows，保留存活行；纯当前标记使用按行列的局部 reload。没有使用私有菜单 API 或全局菜单/动画偏好。
 
 Time Profiler 对修改前正常应用录制约 20 秒，修改后约 35 秒，覆盖菜单打开和队列操作；两段 potential-hangs（250ms 阈值）均为 0。样本含系统菜单跟踪、SwiftUI 布局、辅助功能读取和快照赋值/封面相关调用；因操作数量、窗口长度与自动化 AX 开销不同，不作前后 CPU/帧率提升百分比结论。源码/回归测试确认减少刷新范围，实际功能与主观流畅度的验收边界见 [VALIDATION.md](VALIDATION.md)。原始 trace 可能带本机环境信息，全部保留在忽略的 `.build/menu-*`，不提交。
+
+### 菜单/播放分段与按需读取探针补充（2026-11-08）
+
+在正常应用的临时阶段日志中，加入/移除命令到表格开始绘制约 15–17ms；两次播放从 load 入口到 engine.play 返回约 0.49–0.53s，主要在引擎加载。独立 CLI 对三首 FLAC、各两轮测得 AVAudioPlayer 初始化约 0.40–0.68s，类型提示/映射 Data 不改变数量级；AVAudioFile 打开及首帧读取明显更快。同框架的 AVAudioEngine/AVAudioPlayerNode 静音探针启动 API 返回首次约 117ms、后续约 21–26ms，时钟前进，但尚未做真实声音输出与完整协议验收。
+
+Apple [AVAudioPlayer](https://developer.apple.com/documentation/avfaudio/avaudioplayer) 提供文件/内存播放器；[scheduleSegment](https://developer.apple.com/documentation/avfaudio/avaudioplayernode/schedulesegment(_:startingframe:framecount:at:completionhandler:)) 提供播放器节点的文件片段调度，可作为现有原生音频技术路线内的后续方案。这里并未更换正式引擎，也没有证据断言 AVAudioPlayer 内部必然全量解码或所有 FLAC 均一样慢。菜单选择后的系统跟踪/派发与应用内部执行分开计时；自动化输入时差不能当成人工菜单动画基准。详细数字、局限与清理结果见 [VALIDATION.md](VALIDATION.md)。
