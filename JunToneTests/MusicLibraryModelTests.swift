@@ -71,6 +71,29 @@ final class MusicLibraryModelTests: XCTestCase {
         XCTAssertEqual(model.summary?.scan.tracks, [track])
     }
 
+    func testUnchangedChecksAndDuplicateBatchPublicationDoNotRebuildLibrary() async throws {
+        let service = ControlledMusicLibrary()
+        var sourceChanges = 0, exclusions = 0
+        let model = MusicLibraryModel(service: service, sourcesChanged: { _ in sourceChanges += 1 }, tracksExcluded: { _ in exclusions += 1 })
+        model.add([URL(fileURLWithPath: "/test/a")])
+        try await waitUntil { !model.isWorking }
+        // The service publishes both a batch callback and its identical final result.
+        XCTAssertEqual(model.revision, 1)
+        XCTAssertEqual(exclusions, 1)
+        for _ in 0..<3 {
+            model.checkAvailability()
+            try await waitUntil { !model.isWorking }
+        }
+        XCTAssertEqual(model.revision, 1)
+        XCTAssertEqual(sourceChanges, 1)
+        XCTAssertEqual(exclusions, 1)
+        await service.makeOffline()
+        model.checkAvailability(); try await waitUntil { !model.isWorking }
+        XCTAssertEqual(model.revision, 2)
+        XCTAssertEqual(sourceChanges, 2)
+        XCTAssertEqual(model.folders.first?.state, .offline)
+    }
+
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while !predicate() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }

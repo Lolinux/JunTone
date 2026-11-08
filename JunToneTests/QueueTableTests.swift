@@ -116,6 +116,49 @@ final class QueueTableTests: XCTestCase {
         model.reset(); try await settle(model)
     }
 
+    func testQueueEditsUseRowUpdatesAndKeepSelectionWithoutFullReload() throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        let items = (0..<10_000).map { LibraryTrack(relativePath: "\($0).flac", sourceID: "a") }
+        let library = MusicLibrarySnapshot(folders: [MusicFolder(id: "a", name: "a", bookmark: Data(), revision: "r", location: "", state: .available, trackCount: items.count)], tracks: items)
+        _ = model.enqueue(Array(items.prefix(9_998)), bookmarks: library.playbackBookmarks)
+        let (coordinator, table, scroll) = setup(model, library: library)
+        let counter = try XCTUnwrap(table as? QueueUpdateTable)
+        let initialReloads = counter.fullReloads
+        table.selectRowIndexes([5,9], byExtendingSelection: false)
+        _ = model.enqueue(Array(items.suffix(2)), at: 3, bookmarks: library.playbackBookmarks)
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertEqual(counter.insertions.last, [3,4])
+        XCTAssertEqual(counter.fullReloads, initialReloads)
+        XCTAssertEqual(table.numberOfRows, 10_000)
+        XCTAssertEqual(table.selectedRowIndexes, [7,11])
+        XCTAssertTrue(model.removeFromQueue([items[0].id,items[3].id], expectedIDs: model.queue.tracks.map(\.id), queueID: model.queueID))
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertEqual(counter.removals.last, [0,5])
+        XCTAssertEqual(counter.fullReloads, initialReloads)
+        XCTAssertEqual(table.numberOfRows, 9_998)
+        XCTAssertEqual(table.selectedRowIndexes, [5,9])
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertEqual(counter.fullReloads, initialReloads)
+    }
+
+    func testPlaybackIndicatorUpdatesOnlyAffectedRows() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        let (coordinator, table, scroll) = setup(model)
+        let counter = try XCTUnwrap(table as? QueueUpdateTable)
+        let initialReloads = counter.fullReloads
+        model.togglePlayback(); try await settle(model)
+        coordinator.update(model: model, library: MusicLibrarySnapshot(), scroll: scroll)
+        XCTAssertEqual(counter.partialReloads.last, [0])
+        XCTAssertEqual(counter.fullReloads, initialReloads)
+        model.playQueuedTrack(tracks[2].id); try await settle(model)
+        coordinator.update(model: model, library: MusicLibrarySnapshot(), scroll: scroll)
+        XCTAssertEqual(counter.partialReloads.last, [0,2])
+        XCTAssertEqual(counter.fullReloads, initialReloads)
+        model.reset(); try await settle(model)
+    }
+
     private func queueLibrary() -> MusicLibrarySnapshot {
         let items = tracks.map { LibraryTrack(relativePath: $0.relativePath, sourceID: "a") }
         let folder = MusicFolder(id: "a", name: "a", bookmark: Data([1]), revision: "r", location: "", state: .available, trackCount: items.count)
@@ -129,7 +172,7 @@ final class QueueTableTests: XCTestCase {
     }
 
     private func setup(_ model: PlaybackModel, library: MusicLibrarySnapshot = MusicLibrarySnapshot()) -> (QueueTable.Coordinator, NSTableView, NSScrollView) {
-        let table = NSTableView(frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+        let table = QueueUpdateTable(frame: NSRect(x: 0, y: 0, width: 320, height: 400))
         table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("queue")))
         let coordinator = QueueTable.Coordinator(model: model)
         coordinator.table = table
@@ -175,4 +218,22 @@ private final class TestQueueDrag: NSObject, @preconcurrency NSDraggingInfo {
     override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
     func resetSpringLoading() {}
     func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+@MainActor
+private final class QueueUpdateTable: NSTableView {
+    var fullReloads = 0
+    var partialReloads: [IndexSet] = []
+    var insertions: [IndexSet] = []
+    var removals: [IndexSet] = []
+    override func reloadData() { fullReloads += 1; super.reloadData() }
+    override func reloadData(forRowIndexes rows: IndexSet, columnIndexes columns: IndexSet) {
+        partialReloads.append(rows); super.reloadData(forRowIndexes: rows, columnIndexes: columns)
+    }
+    override func insertRows(at indexes: IndexSet, withAnimation animation: NSTableView.AnimationOptions = []) {
+        insertions.append(indexes); super.insertRows(at: indexes, withAnimation: animation)
+    }
+    override func removeRows(at indexes: IndexSet, withAnimation animation: NSTableView.AnimationOptions = []) {
+        removals.append(indexes); super.removeRows(at: indexes, withAnimation: animation)
+    }
 }

@@ -48,6 +48,10 @@ final class MusicLibraryModel: LibraryImportPresenting {
     func dismissActivity() { guard !isWorking else { return }; activity = nil; errorMessage = nil }
 
     private func publish(_ snapshot: MusicLibrarySnapshot) {
+        // Source revisions cover indexed metadata; compare small identity/state
+        // fields before assigning the observable snapshot (which includes artwork).
+        guard library.folders != snapshot.folders || library.tracks != snapshot.tracks ||
+              library.excludedIDs != snapshot.excludedIDs else { return }
         let previous = library.playbackBookmarks
         library = snapshot
         revision &+= 1

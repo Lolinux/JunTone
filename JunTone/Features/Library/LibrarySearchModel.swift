@@ -17,6 +17,10 @@ final class LibrarySearchModel {
     deinit { task?.cancel() }
 
     func configure(_ summary: LibraryFolderSummary?) {
+        // Availability-only checks must not restart an unchanged SQL query.
+        if errorMessage == nil, self.summary?.indexRevision == summary?.indexRevision,
+           self.summary?.bookmarkData == summary?.bookmarkData,
+           self.summary?.scan.tracks == summary?.scan.tracks { return }
         // Rows from another revision/root must never be clickable in the new context.
         if self.summary?.indexRevision != summary?.indexRevision || self.summary?.bookmarkData != summary?.bookmarkData {
             results = []

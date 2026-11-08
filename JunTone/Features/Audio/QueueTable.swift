@@ -63,12 +63,38 @@ struct QueueTable: NSViewRepresentable {
             guard changed else { return }
             let selected = Set(table.selectedRowIndexes.compactMap { tracks.indices.contains($0) ? tracks[$0].id : nil })
             let origin = scroll.contentView.bounds.origin
+            let oldIDs = tracks.map(\.id)
+            let oldCurrentID = currentID
+            let indicatorsChanged = currentID != model.selectedTrack?.id || isPlaying != (model.snapshot.state == .playing)
+            let libraryChanged = self.library.folders != library.folders
             tracks = model.queue.tracks
             self.library = library
             queueID = model.queueID
             currentID = model.selectedTrack?.id
             isPlaying = model.snapshot.state == .playing
-            table.reloadData()
+            let ids = tracks.map(\.id)
+            if replaced || libraryChanged {
+                table.reloadData()
+            } else if oldIDs == ids {
+                // Playback indicators change at most two cells, never the whole queue.
+                let marked = IndexSet(tracks.indices.filter { tracks[$0].id == currentID || tracks[$0].id == oldCurrentID })
+                if !marked.isEmpty { table.reloadData(forRowIndexes: marked, columnIndexes: [0]) }
+            } else {
+                let oldSet = Set(oldIDs), newSet = Set(ids)
+                if oldIDs.filter({ newSet.contains($0) }) == ids.filter({ oldSet.contains($0) }) {
+                    // Insert/remove keeps surviving row views (and their decoded artwork).
+                    let removed = IndexSet(oldIDs.indices.filter { !newSet.contains(oldIDs[$0]) })
+                    let inserted = IndexSet(ids.indices.filter { !oldSet.contains(ids[$0]) })
+                    table.beginUpdates()
+                    if !removed.isEmpty { table.removeRows(at: removed, withAnimation: []) }
+                    if !inserted.isEmpty { table.insertRows(at: inserted, withAnimation: []) }
+                    table.endUpdates()
+                    if indicatorsChanged {
+                        let marked = IndexSet(tracks.indices.filter { tracks[$0].id == currentID || tracks[$0].id == oldCurrentID })
+                        if !marked.isEmpty { table.reloadData(forRowIndexes: marked, columnIndexes: [0]) }
+                    }
+                } else { table.reloadData() } // Explicit manual reorder.
+            }
             table.selectRowIndexes(IndexSet(tracks.indices.filter { !replaced && selected.contains(tracks[$0].id) }), byExtendingSelection: false)
             if replaced, let index = tracks.firstIndex(where: { $0.id == currentID }) { table.scrollRowToVisible(index) }
             else { scroll.contentView.scroll(to: origin); scroll.reflectScrolledClipView(scroll.contentView) }

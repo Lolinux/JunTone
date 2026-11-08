@@ -232,3 +232,9 @@ Apple 说明 [App Sandbox 依赖代码签名](https://developer.apple.com/librar
 Apple 的 [TableRowContent.itemProvider](https://developer.apple.com/documentation/swiftui/tablerowcontent/itemprovider(_:)) 为原生表格行提供 NSItemProvider；保留 SwiftUI 的选择、排序和激活语义，使用 ownProcess 数据表示，队列小范围 NSTableView 桥接同时处理曲库 copy 和内部 move。[TableRowContent.draggable](https://developer.apple.com/documentation/swiftui/tablerowcontent/draggable(_:)) 为替代接口，本轮沿用可直接对接现有 AppKit 粘贴板的 itemProvider，不扩展到 Finder 文件导入。多选每行携带完整有序选择，目标合并去重，避免依赖系统粘贴板条目顺序。
 
 队列值模型、播放生命周期和原生落点回调均有测试；实际鼠标路径与模拟落点回调分开记录，正常沙盒 FLAC 验证见 [VALIDATION.md](VALIDATION.md)。不以测试宿主的访问权证明日常应用授权，不增加曲库写操作。
+
+## 0.0.19：菜单附近的主线程刷新（2026-11-08）
+
+参考 Apple [批量插入行](https://developer.apple.com/documentation/appkit/nstableview/insertrows(at:withanimation:))、[批量更新](https://developer.apple.com/documentation/appkit/nstableview/endupdates()) 与 [表格更新接口](https://developer.apple.com/documentation/appkit/nstableview)：数据源先更新最终数组，再批量 removeRows/insertRows，保留存活行；纯当前标记使用按行列的局部 reload。没有使用私有菜单 API 或全局菜单/动画偏好。
+
+Time Profiler 对修改前正常应用录制约 20 秒，修改后约 35 秒，覆盖菜单打开和队列操作；两段 potential-hangs（250ms 阈值）均为 0。样本含系统菜单跟踪、SwiftUI 布局、辅助功能读取和快照赋值/封面相关调用；因操作数量、窗口长度与自动化 AX 开销不同，不作前后 CPU/帧率提升百分比结论。源码/回归测试确认减少刷新范围，实际功能与主观流畅度的验收边界见 [VALIDATION.md](VALIDATION.md)。原始 trace 可能带本机环境信息，全部保留在忽略的 `.build/menu-*`，不提交。

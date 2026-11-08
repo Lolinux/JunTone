@@ -82,6 +82,24 @@ final class LibrarySearchModelTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
     }
 
+    func testSameConfigurationDoesNotRestartPendingOrCompletedSearch() async throws {
+        let index = ControlledSearchIndex()
+        let model = LibrarySearchModel(index: index)
+        model.configure(summary())
+        model.query = "slow"
+        await index.waitForSlowQuery()
+        model.configure(summary())
+        await index.finishSlowQuery()
+        try await settle(model)
+        XCTAssertEqual(model.results.map(\.relativePath), ["old-result.flac"])
+        let before = await index.searches
+        model.configure(summary())
+        XCTAssertFalse(model.isSearching)
+        for _ in 0..<10 { await Task.yield() }
+        let after = await index.searches
+        XCTAssertEqual(after, before)
+    }
+
     private func settle(_ model: LibrarySearchModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while model.isSearching && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
@@ -97,12 +115,14 @@ private struct ForbiddenMetadata: TrackMetadataProviding {
 }
 
 private actor ControlledSearchIndex: LibraryIndexStoring {
+    private(set) var searches = 0
     private var pending: CheckedContinuation<[LibraryTrack], Never>?
     private var waiter: CheckedContinuation<Void, Never>?
     func load() async throws -> LibraryFolderSummary? { nil }
     func replace(_ summary: LibraryFolderSummary) async throws -> LibraryFolderSummary { summary }
     func update(_ summary: LibraryFolderSummary, reusing paths: Set<String>, expectedRevision: String) async throws -> LibraryFolderSummary { throw LibraryIndexError.invalidRecord }
     func search(_ query: String, revision: String) async throws -> [LibraryTrack] {
+        searches += 1
         if query == "error" { throw LibraryIndexError.databaseUnavailable }
         if revision == "new" { return [LibraryTrack(relativePath: "new-context.flac")] }
         if query == "slow" {
