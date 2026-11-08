@@ -226,3 +226,9 @@ Apple 说明 [App Sandbox 依赖代码签名](https://developer.apple.com/librar
 查阅 Apple [拖放指南](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop)、[SwiftUI on the Mac: The finishing touches](https://developer.apple.com/videos/play/wwdc2021/10289/) 与 [NSTableViewDataSource](https://developer.apple.com/documentation/appkit/nstableviewdatasource)，并核对 SDK 的表格拖动源/validateDrop/acceptDrop 声明。最终将队列行作为小范围 AppKit 适配，业务移动规则仍为纯值模型；不给拖放写入文件或改数据库的能力。
 
 172 项自动化覆盖下标置换、随机历史/候选身份重映射、加载/暂停/播放及自然结束、过期拖动隔离、载荷与原生落点回调。正常沙盒中以原 188 首库的三首 FLAC 搜索结果建立队列；自动化原生鼠标拖动未完成落点，用户随后实际拖动确认成功，截图/辅助功能和运行日志核对新顺序及保留的暂停状态。实际检查按新顺序切歌、队列内播放、随机提示、侧栏开关和约 760 点布局；详细验收区分见 [VALIDATION.md](VALIDATION.md)。
+
+## 0.0.18：曲库到队列的原生拖放（2026-11-08）
+
+Apple 的 [TableRowContent.itemProvider](https://developer.apple.com/documentation/swiftui/tablerowcontent/itemprovider(_:)) 为原生表格行提供 NSItemProvider；保留 SwiftUI 的选择、排序和激活语义，使用 ownProcess 数据表示，队列小范围 NSTableView 桥接同时处理曲库 copy 和内部 move。[TableRowContent.draggable](https://developer.apple.com/documentation/swiftui/tablerowcontent/draggable(_:)) 为替代接口，本轮沿用可直接对接现有 AppKit 粘贴板的 itemProvider，不扩展到 Finder 文件导入。多选每行携带完整有序选择，目标合并去重，避免依赖系统粘贴板条目顺序。
+
+队列值模型、播放生命周期和原生落点回调均有测试；实际鼠标路径与模拟落点回调分开记录，正常沙盒 FLAC 验证见 [VALIDATION.md](VALIDATION.md)。不以测试宿主的访问权证明日常应用授权，不增加曲库写操作。

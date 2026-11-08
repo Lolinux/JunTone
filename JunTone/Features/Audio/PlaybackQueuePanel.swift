@@ -15,11 +15,9 @@ struct PlaybackQueuePanel: View {
                 Button("关闭队列", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("关闭队列")
             }.padding(16)
-            if tracks.isEmpty {
-                ContentUnavailableView("队列为空", systemImage: "list.bullet.rectangle", description: Text("双击音乐库中的歌曲开始播放。"))
-            } else {
+            if !tracks.isEmpty {
                 HStack {
-                    Text("拖动歌曲调整顺序").font(.caption).foregroundStyle(.secondary)
+                    Text("拖入添加 · 拖动排序").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                 }.padding(.horizontal, 16).padding(.bottom, 10)
                 if model.mode == .shuffle {
@@ -29,10 +27,15 @@ struct PlaybackQueuePanel: View {
                         Button("按顺序播放") { model.mode = .sequential }.controlSize(.small)
                     }.padding(.horizontal, 16).padding(.bottom, 10)
                 }
-                Divider()
-                QueueTable(model: model, library: library)
-
             }
+            Divider()
+            QueueTable(model: model, library: library)
+                .overlay {
+                    if tracks.isEmpty {
+                        ContentUnavailableView("队列为空", systemImage: "list.bullet.rectangle", description: Text("从音乐库拖入歌曲，或右键选择“加入队列”。"))
+                            .allowsHitTesting(false)
+                    }
+                }
         }
         .frame(width: 320).frame(maxHeight: .infinity, alignment: .top)
         .background(.background.secondary)

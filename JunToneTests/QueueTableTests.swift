@@ -49,7 +49,86 @@ final class QueueTableTests: XCTestCase {
         model.reset(); try await settle(model)
     }
 
-    private func setup(_ model: PlaybackModel) -> (QueueTable.Coordinator, NSTableView, NSScrollView) {
+    func testLibraryDropAddsMultipleRowsToEmptyQueueWithoutPlaying() throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        let library = queueLibrary()
+        let (coordinator, table, scroll) = setup(model, library: library)
+        let item = try libraryItem(library, ids: [library.tracks[2].id,library.tracks[0].id])
+        let info = TestQueueDrag(source: table, items: [item,item])
+        defer { info.dispose() }
+        XCTAssertEqual(coordinator.tableView(table, validateDrop: info, proposedRow: 0, proposedDropOperation: .on), .copy)
+        XCTAssertTrue(coordinator.tableView(table, acceptDrop: info, row: 0, dropOperation: .above))
+        XCTAssertEqual(model.queue.tracks, [library.tracks[2],library.tracks[0]])
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(model.snapshot.state, .idle)
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertEqual(coordinator.tableView(table, validateDrop: info, proposedRow: 2, proposedDropOperation: .above), [])
+        XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 2, dropOperation: .above))
+    }
+
+    func testLibraryDropInsertsAtGapAndRejectsStaleUnavailableAndExternalData() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        var library = queueLibrary()
+        let items = library.tracks
+        model.play(items[1], in: [items[0],items[1]], bookmarks: library.playbackBookmarks)
+        try await settle(model)
+        model.togglePlayback(); try await settle(model)
+        model.seek(to: 31); try await settle(model)
+        let (coordinator, table, scroll) = setup(model, library: library)
+        let item = try libraryItem(library, ids: [items[2].id])
+        let info = TestQueueDrag(source: table, items: [item])
+        let external = TestQueueDrag(source: nil, items: [item])
+        defer { info.dispose(); external.dispose() }
+        XCTAssertFalse(coordinator.tableView(table, acceptDrop: external, row: 1, dropOperation: .above))
+        XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: -1, dropOperation: .above))
+        library.folders[0].state = .offline
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 1, dropOperation: .above))
+        library.folders[0].state = .available
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertTrue(coordinator.tableView(table, acceptDrop: info, row: 1, dropOperation: .above))
+        XCTAssertEqual(model.queue.tracks, [items[0],items[2],items[1]])
+        XCTAssertEqual(model.selectedTrack, items[1])
+        XCTAssertEqual(model.snapshot.state, .paused)
+        XCTAssertEqual(model.snapshot.position, 31)
+        let stale = try libraryItem(library, ids: [items[3].id])
+        let staleInfo = TestQueueDrag(source: table, items: [stale])
+        defer { staleInfo.dispose() }
+        library.folders[0].revision = "new"
+        coordinator.update(model: model, library: library, scroll: scroll)
+        XCTAssertFalse(coordinator.tableView(table, acceptDrop: staleInfo, row: 0, dropOperation: .above))
+        model.reset(); try await settle(model)
+    }
+
+    func testQueueMenuOnlyRemovesAndSelectionRemovesMultipleWithoutLibraryMutation() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        let (coordinator, table, scroll) = setup(model)
+        table.selectRowIndexes([1,3], byExtendingSelection: false)
+        let menu = try XCTUnwrap(coordinator.menu(row: 3))
+        XCTAssertEqual(menu.items.map(\.title), ["从队列移除"])
+        coordinator.removeSelected()
+        XCTAssertEqual(model.queue.tracks, [tracks[0],tracks[2]])
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        XCTAssertEqual(model.snapshot.state, .playing)
+        withExtendedLifetime(scroll) {}
+        model.reset(); try await settle(model)
+    }
+
+    private func queueLibrary() -> MusicLibrarySnapshot {
+        let items = tracks.map { LibraryTrack(relativePath: $0.relativePath, sourceID: "a") }
+        let folder = MusicFolder(id: "a", name: "a", bookmark: Data([1]), revision: "r", location: "", state: .available, trackCount: items.count)
+        return MusicLibrarySnapshot(folders: [folder], tracks: items)
+    }
+
+    private func libraryItem(_ library: MusicLibrarySnapshot, ids: [String]) throws -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setData(try LibraryQueueDrag(revision: library.revision, ids: ids).encoded(), forType: QueueTable.Coordinator.libraryDragType)
+        return item
+    }
+
+    private func setup(_ model: PlaybackModel, library: MusicLibrarySnapshot = MusicLibrarySnapshot()) -> (QueueTable.Coordinator, NSTableView, NSScrollView) {
         let table = NSTableView(frame: NSRect(x: 0, y: 0, width: 320, height: 400))
         table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("queue")))
         let coordinator = QueueTable.Coordinator(model: model)
@@ -57,7 +136,7 @@ final class QueueTableTests: XCTestCase {
         table.dataSource = coordinator; table.delegate = coordinator
         let scroll = NSScrollView()
         scroll.documentView = table
-        coordinator.update(model: model, library: MusicLibrarySnapshot(), scroll: scroll)
+        coordinator.update(model: model, library: library, scroll: scroll)
         return (coordinator, table, scroll)
     }
     private func settle(_ model: PlaybackModel) async throws {

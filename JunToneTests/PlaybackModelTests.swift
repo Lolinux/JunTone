@@ -526,6 +526,129 @@ final class PlaybackModelTests: XCTestCase {
         model.reset(); try await settle(model)
     }
 
+    func testEnqueueIntoEmptyQueueDoesNotAutoPlayAndToggleStartsFirst() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        let items = tracks.map { LibraryTrack(relativePath: $0.relativePath, sourceID: "a") }
+        XCTAssertEqual(model.enqueue(items, bookmarks: ["a": Data([1])]), 3)
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(model.snapshot.state, .idle)
+        let idlePlays = await engine.plays
+        XCTAssertEqual(idlePlays, 0)
+        model.togglePlayback(); try await settle(model)
+        XCTAssertEqual(model.selectedTrack, items[0])
+        XCTAssertEqual(model.snapshot.state, .playing)
+        model.reset(); try await settle(model)
+    }
+
+    func testAddingAndRemovingUpcomingTracksPreservesPauseAndPosition() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        let items = tracks.map { LibraryTrack(relativePath: $0.relativePath, sourceID: "a") }
+        model.play(items[0], in: [items[0]], bookmarks: ["a": Data([1])])
+        try await settle(model)
+        model.togglePlayback(); try await settle(model)
+        model.seek(to: 31); try await settle(model)
+        XCTAssertEqual(model.enqueue(items, bookmarks: ["a": Data([1])]), 2)
+        XCTAssertEqual(model.enqueue(items, bookmarks: ["a": Data([1])]), 0)
+        XCTAssertTrue(model.removeFromQueue([items[1].id], expectedIDs: items.map(\.id), queueID: model.queueID))
+        XCTAssertEqual(model.queue.tracks, [items[0],items[2]])
+        XCTAssertEqual(model.selectedTrack, items[0])
+        XCTAssertEqual(model.snapshot.state, .paused)
+        XCTAssertEqual(model.snapshot.position, 31)
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 1)
+        model.next(); try await settle(model)
+        XCTAssertEqual(model.selectedTrack, items[2])
+        model.reset(); try await settle(model)
+    }
+
+    func testRemovingCurrentUnloadsButRetainsOthersAndRejectsStaleRemoval() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[1], in: tracks, bookmark: Data())
+        try await settle(model)
+        let id = model.queueID
+        XCTAssertFalse(model.removeFromQueue([tracks[1].id], expectedIDs: tracks.reversed().map(\.id), queueID: id))
+        XCTAssertFalse(model.removeFromQueue([tracks[1].id], expectedIDs: tracks.map(\.id), queueID: UUID()))
+        XCTAssertTrue(model.removeFromQueue([tracks[1].id], expectedIDs: tracks.map(\.id), queueID: id))
+        try await settle(model)
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(model.snapshot.state, .idle)
+        XCTAssertEqual(model.snapshot.duration, 0)
+        XCTAssertEqual(model.queue.tracks, [tracks[0],tracks[2]])
+        // Legacy single-source playback also retains its access for remaining items.
+        model.playQueuedTrack(tracks[2].id)
+        try await settle(model)
+        XCTAssertEqual(model.selectedTrack, tracks[2])
+        model.reset(); try await settle(model)
+    }
+
+    func testUnselectedQueuePrunesUnavailableAndExcludedTracks() {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        let items = tracks.enumerated().map { LibraryTrack(relativePath: $0.element.relativePath, sourceID: $0.offset == 0 ? "a" : "b") }
+        XCTAssertEqual(model.enqueue(items, bookmarks: ["a": Data([1]), "b": Data([2])]), 3)
+        model.excludeTracks([items[2].id])
+        XCTAssertEqual(model.queue.tracks, [items[0],items[1]])
+        model.reconcileSources(["b": Data([2])])
+        XCTAssertEqual(model.queue.tracks, [items[1]])
+        XCTAssertEqual(model.enqueue([items[0]], bookmarks: [:]), 0)
+        XCTAssertNil(model.selectedTrack)
+    }
+
+    func testRemoveCurrentDuringLoadCannotStartObsoleteSong() async throws {
+        let engine = ModelTestEngine(delayLoad: true)
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        await engine.waitForLoad()
+        XCTAssertTrue(model.removeFromQueue([tracks[0].id], expectedIDs: tracks.map(\.id), queueID: model.queueID))
+        await engine.finishLoad()
+        try await settle(model)
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 0)
+        XCTAssertNil(model.selectedTrack)
+        XCTAssertEqual(model.queue.tracks, [tracks[1],tracks[2]])
+        XCTAssertEqual(model.snapshot.state, .idle)
+    }
+
+    func testAddedCrossSourceTrackPlaysOnCompletionAndRemovedTrackCannotFollow() async throws {
+        let engine = ModelTestEngine(), recorder = SourceFileRecorder()
+        let model = PlaybackModel(engine: engine, files: SourceModelFiles(recorder: recorder))
+        let a = LibraryTrack(relativePath: "same.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "same.flac", sourceID: "b")
+        let c = LibraryTrack(relativePath: "later.flac", sourceID: "b")
+        model.play(a, in: [a], bookmarks: ["a": Data([1])])
+        try await settle(model)
+        XCTAssertEqual(model.enqueue([b,c], bookmarks: ["b": Data([2])]), 2)
+        let initialPlays = await engine.plays
+        XCTAssertEqual(initialPlays, 1)
+        await engine.complete()
+        try await waitUntil { model.selectedTrack == b && !model.isLoading }
+        XCTAssertTrue(model.removeFromQueue([c.id], expectedIDs: [a.id,b.id,c.id], queueID: model.queueID))
+        await engine.complete()
+        try await waitUntil { model.snapshot.state == .ended }
+        XCTAssertEqual(model.selectedTrack, b)
+        let bookmarks = await recorder.bookmarks
+        XCTAssertEqual(bookmarks, [Data([1]),Data([2])])
+        model.reset(); try await settle(model)
+    }
+
+    func testEditingUpcomingDuringLoadDoesNotCancelOriginalLoad() async throws {
+        let engine = ModelTestEngine(delayLoad: true)
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        let items = tracks.map { LibraryTrack(relativePath: $0.relativePath, sourceID: "a") }
+        model.play(items[1], in: [items[1],items[2]], bookmarks: ["a": Data([1])])
+        await engine.waitForLoad()
+        XCTAssertEqual(model.enqueue([items[0]], at: 0, bookmarks: ["a": Data([1])]), 1)
+        XCTAssertTrue(model.removeFromQueue([items[2].id], expectedIDs: [items[0].id,items[1].id,items[2].id], queueID: model.queueID))
+        XCTAssertTrue(model.isLoading)
+        XCTAssertEqual(model.selectedTrack, items[1])
+        await engine.finishLoad()
+        try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(model.queue.tracks, [items[0],items[1]])
+        model.reset(); try await settle(model)
+    }
+
     private func settle(_ model: PlaybackModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while (model.isLoading || model.isCommandRunning) && ContinuousClock.now < deadline {

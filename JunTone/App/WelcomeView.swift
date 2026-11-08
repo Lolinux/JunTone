@@ -108,10 +108,16 @@ struct WelcomeView: View {
         selectedTracks.formIntersection(rows.map(\.id))
     }
 
-    private func play(_ id: String, selected: Set<String>?) {
+    private func play(_ id: String, selected: Set<String>) {
         let tracks = LibraryTableData.playable(rows, selected: selected)
         guard let track = tracks.first(where: { $0.id == id }) else { return }
         playback.play(track, in: tracks, bookmarks: library.playbackBookmarks)
+    }
+
+    private func enqueue(_ ids: Set<String>) {
+        let tracks = LibraryTableData.playable(rows, selected: ids)
+        _ = playback.enqueue(tracks, bookmarks: library.playbackBookmarks)
+        workspace.isQueueVisible = true
     }
 
     private func exclude(_ ids: Set<String>) {
@@ -204,7 +210,7 @@ struct WelcomeView: View {
             let isFiltering = !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (showExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: showExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "换个关键词试试，或清除搜索。" : (showExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
-            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, selection: $selectedTracks, sortOrder: $sortOrder, play: play, exclude: exclude, restore: restore)
+            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore)
         }
     }
 }

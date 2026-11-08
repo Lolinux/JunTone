@@ -15,3 +15,23 @@ struct QueueDrag: Codable {
     func encoded() throws -> Data { try JSONEncoder().encode(self) }
     static func decode(_ data: Data) throws -> Self { try JSONDecoder().decode(Self.self, from: data) }
 }
+
+/// A library-to-queue copy, in the displayed selection order.
+struct LibraryQueueDrag: Codable {
+    static let typeIdentifier = "com.juntone.library-queue-tracks"
+    let revision: String
+    let ids: [String]
+
+    func tracks(in library: MusicLibrarySnapshot) -> [LibraryTrack]? {
+        guard revision == library.revision, !ids.isEmpty, Set(ids).count == ids.count else { return nil }
+        let availableSources = Set(library.playbackBookmarks.keys)
+        let available = Dictionary(uniqueKeysWithValues: library.tracks.filter {
+            !library.excludedIDs.contains($0.id) && $0.sourceID.map { availableSources.contains($0) } == true
+        }.map { ($0.id, $0) })
+        let tracks = ids.compactMap { available[$0] }
+        return tracks.count == ids.count ? tracks : nil
+    }
+
+    func encoded() throws -> Data { try JSONEncoder().encode(self) }
+    static func decode(_ data: Data) throws -> Self { try JSONDecoder().decode(Self.self, from: data) }
+}

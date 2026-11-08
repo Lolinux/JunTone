@@ -8,14 +8,16 @@ struct MusicLibraryTable: View {
     let isExcluded: Bool
     let isWorking: Bool
     let showSource: Bool
+    let libraryRevision: String
     @Binding var selection: Set<String>
     @Binding var sortOrder: [KeyPathComparator<LibraryTableRow>]
-    let play: (String, Set<String>?) -> Void
+    let play: (String, Set<String>) -> Void
+    let enqueue: (Set<String>) -> Void
     let exclude: (Set<String>) -> Void
     let restore: (Set<String>) -> Void
 
     var body: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        Table(selection: $selection, sortOrder: $sortOrder) {
             TableColumn("标题", value: \.title, comparator: .localizedStandard) { row in
                 HStack(spacing: 8) {
                     Group {
@@ -40,20 +42,40 @@ struct MusicLibraryTable: View {
                         .lineLimit(1).help(row.source)
                 }.width(min: 100, ideal: 140, max: 160)
             }
+        } rows: {
+            ForEach(rows) { row in
+                TableRow(row).itemProvider {
+                    guard !isExcluded, row.state.canPlay else { return nil }
+                    let selected = selection.contains(row.id) ? selection : [row.id]
+                    let ids = LibraryTableData.playable(rows, selected: selected).map(\.id)
+                    guard !ids.isEmpty else { return nil }
+                    do {
+                        let data = try LibraryQueueDrag(revision: libraryRevision, ids: ids).encoded()
+                        let provider = NSItemProvider()
+                        provider.registerDataRepresentation(forTypeIdentifier: LibraryQueueDrag.typeIdentifier, visibility: .ownProcess) { completion in
+                            completion(data, nil)
+                            return nil
+                        }
+                        return provider
+                    } catch { AppLog.audio.error("Could not prepare library drag"); return nil }
+                }
+            }
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if !ids.isEmpty {
                 if isExcluded {
                     Button("恢复到音乐库") { restore(ids) }.disabled(isWorking)
                 } else {
-                    Button(ids.count > 1 ? "播放所选" : "播放") { activate(ids, selectedOnly: ids.count > 1) }
+                    Button(ids.count > 1 ? "播放所选" : "播放") { activate(ids) }
+                        .disabled(LibraryTableData.playable(rows, selected: ids).isEmpty)
+                    Button("加入队列") { enqueue(ids) }
                         .disabled(LibraryTableData.playable(rows, selected: ids).isEmpty)
                     Divider()
                     Button("从音乐库排除…", role: .destructive) { exclude(ids) }.disabled(isWorking)
                 }
             }
         } primaryAction: { ids in
-            if !isExcluded { activate(ids, selectedOnly: false) }
+            if !isExcluded { activate(ids) }
         }
         .onDeleteCommand {
             guard !isExcluded, !isWorking, !selection.isEmpty else { return }
@@ -68,8 +90,8 @@ struct MusicLibraryTable: View {
         }
     }
 
-    private func activate(_ ids: Set<String>, selectedOnly: Bool) {
+    private func activate(_ ids: Set<String>) {
         guard let first = LibraryTableData.playable(rows, selected: ids).first else { return }
-        play(first.id, selectedOnly ? ids : nil)
+        play(first.id, ids)
     }
 }

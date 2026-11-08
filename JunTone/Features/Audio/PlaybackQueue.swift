@@ -69,6 +69,44 @@ struct PlaybackQueue: Equatable, Sendable {
         return true
     }
 
+    /// Unique library identities; inserting never chooses or starts a song.
+    @discardableResult
+    mutating func insert(_ candidates: [LibraryTrack], at destination: Int) -> Int {
+        guard (0...tracks.count).contains(destination) else { return 0 }
+        var seen = Set(tracks.map(\.id))
+        let added = candidates.filter { seen.insert($0.id).inserted }
+        guard !added.isEmpty else { return 0 }
+        let count = added.count
+        index = index.map { $0 >= destination ? $0 + count : $0 }
+        bag = bag.map { $0 >= destination ? $0 + count : $0 }
+        history = history.map { $0 >= destination ? $0 + count : $0 }
+        tracks.insert(contentsOf: added, at: destination)
+        if !isInitialShuffleRound {
+            bag.append(contentsOf: destination..<(destination + count))
+            bag.shuffle()
+        }
+        return count
+    }
+
+    /// Removing the current identity leaves the retained queue unselected.
+    @discardableResult
+    mutating func remove(_ ids: Set<String>) -> Int {
+        let retained = tracks.indices.filter { !ids.contains(tracks[$0].id) }
+        let count = tracks.count - retained.count
+        guard count > 0 else { return 0 }
+        let mapping = Dictionary(uniqueKeysWithValues: retained.enumerated().map { ($0.element, $0.offset) })
+        index = index.flatMap { mapping[$0] }
+        tracks = retained.map { tracks[$0] }
+        if index == nil { resetShuffle() }
+        else {
+            bag = bag.compactMap { mapping[$0] }
+            let keptPrefix = history.prefix(historyIndex + 1).filter { mapping[$0] != nil }.count
+            history = history.compactMap { mapping[$0] }
+            historyIndex = max(0, keptPrefix - 1)
+        }
+        return count
+    }
+
     @discardableResult
     mutating func next() -> Bool {
         var generator = SystemRandomNumberGenerator()

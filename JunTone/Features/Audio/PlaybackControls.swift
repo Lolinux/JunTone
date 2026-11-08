@@ -9,7 +9,7 @@ struct PlaybackControls: View {
     @State private var scrubPosition: TimeInterval = 0
 
     private var playLabel: String { model.snapshot.state == .playing ? "暂停" : "播放" }
-    private var canTogglePlayback: Bool { model.selectedTrack != nil && !model.isLoading && !model.isCommandRunning }
+    private var canTogglePlayback: Bool { !model.queue.tracks.isEmpty && !model.isLoading && !model.isCommandRunning }
     private var position: TimeInterval { isScrubbing ? scrubPosition : model.snapshot.position }
 
     var body: some View {

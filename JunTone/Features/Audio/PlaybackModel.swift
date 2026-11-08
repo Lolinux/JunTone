@@ -119,12 +119,11 @@ final class PlaybackModel {
 
     func reconcileSources(_ bookmarks: [String: Data]) {
         sourceBookmarks = bookmarks
-        guard let current = selectedTrack, let source = current.sourceID else { return }
-        guard let access = bookmarks[source], access == bookmark else { reset(); return }
-        let retained = queue.tracks.filter { $0.sourceID.map { bookmarks[$0] != nil } ?? true }
-        // Removing an unrelated source keeps the audible track/position; the
-        // remaining queue is anchored here, with fresh shuffle history.
-        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained); queueID = UUID() }
+        if let source = selectedTrack?.sourceID {
+            guard let access = bookmarks[source], access == bookmark else { reset(); return }
+        }
+        let removed = Set(queue.tracks.filter { $0.sourceID.map { bookmarks[$0] == nil } ?? false }.map(\.id))
+        if queue.remove(removed) > 0 { queueID = UUID() }
     }
 
     private func bookmark(for track: LibraryTrack) -> Data? {
@@ -133,10 +132,30 @@ final class PlaybackModel {
     }
 
     func excludeTracks(_ ids: Set<String>) {
-        guard let current = selectedTrack else { return }
-        if ids.contains(current.id) { reset(); return }
-        let retained = queue.tracks.filter { !ids.contains($0.id) }
-        if retained.count != queue.tracks.count { _ = queue.start(current, in: retained); queueID = UUID() }
+        if let current = selectedTrack, ids.contains(current.id) { reset(); return }
+        if queue.remove(ids) > 0 { queueID = UUID() }
+    }
+
+    @discardableResult
+    func enqueue(_ tracks: [LibraryTrack], at destination: Int? = nil, bookmarks: [String: Data]) -> Int {
+        let available = tracks.filter { $0.sourceID.map { bookmarks[$0] != nil } ?? false }
+        let count = queue.insert(available, at: destination ?? queue.tracks.count)
+        if count > 0 {
+            sourceBookmarks.merge(bookmarks) { existing, _ in existing }
+            AppLog.audio.info("Queue added: count=\(count)")
+        }
+        return count
+    }
+
+    @discardableResult
+    func removeFromQueue(_ ids: Set<String>, expectedIDs: [String], queueID: UUID) -> Bool {
+        guard self.queueID == queueID, queue.tracks.map(\.id) == expectedIDs else { return false }
+        let removesCurrent = selectedTrack.map { ids.contains($0.id) } ?? false
+        let count = queue.remove(ids)
+        guard count > 0 else { return false }
+        if removesCurrent { stop(clearSelection: true, retainQueue: true) }
+        AppLog.audio.info("Queue removed: count=\(count)")
+        return true
     }
 
     /// Moves are synchronous UI edits, never audio commands or new playback sessions.
@@ -204,6 +223,10 @@ final class PlaybackModel {
 
     func togglePlayback() {
         guard !isLoading && !isCommandRunning else { return }
+        if selectedTrack == nil, let first = queue.tracks.first {
+            playQueuedTrack(first.id)
+            return
+        }
         if [.stopped, .idle, .failed].contains(snapshot.state) {
             if let selectedTrack, let bookmark = bookmark(for: selectedTrack) { load(selectedTrack, bookmark: bookmark) }
         } else if snapshot.state == .playing {
@@ -232,10 +255,12 @@ final class PlaybackModel {
         isCommandRunning = false
     }
 
-    private func stop(clearSelection: Bool) {
+    private func stop(clearSelection: Bool, retainQueue: Bool = false) {
         invalidate()
         let id = session
-        if clearSelection { queue = PlaybackQueue(mode: mode); queueID = UUID(); bookmark = nil }
+        if clearSelection {
+            if !retainQueue { queue = PlaybackQueue(mode: mode); queueID = UUID(); bookmark = nil }
+        }
         snapshot = PlaybackSnapshot(state: clearSelection ? .idle : .stopped, duration: clearSelection ? 0 : snapshot.duration)
         errorMessage = nil
         isCommandRunning = true

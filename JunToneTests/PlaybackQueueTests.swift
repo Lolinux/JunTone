@@ -263,6 +263,85 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(queue, before)
     }
 
+    func testInsertDeduplicatesWithoutSelectingOrStartingQueue() {
+        var queue = PlaybackQueue()
+        XCTAssertEqual(queue.insert([tracks[1],tracks[0],tracks[1]], at: 0), 2)
+        XCTAssertEqual(queue.tracks, [tracks[1],tracks[0]])
+        XCTAssertNil(queue.current)
+        XCTAssertFalse(queue.hasNext)
+        XCTAssertFalse(queue.advanceAfterCompletion())
+        XCTAssertEqual(queue.insert(tracks, at: -1), 0)
+        XCTAssertEqual(queue.insert(tracks, at: 3), 0)
+        XCTAssertEqual(queue.insert(tracks, at: 1), 1)
+        XCTAssertEqual(queue.tracks, [tracks[1],tracks[2],tracks[0]])
+    }
+
+    func testInsertAndRemoveKeepCurrentAcrossAllModes() {
+        let extra = LibraryTrack(relativePath: "extra.flac")
+        for mode in PlaybackMode.allCases {
+            var queue = PlaybackQueue(mode: mode)
+            _ = queue.start(tracks[1], in: tracks)
+            XCTAssertEqual(queue.insert([extra], at: 0), 1)
+            XCTAssertEqual(queue.current, tracks[1])
+            XCTAssertEqual(queue.index, 2)
+            XCTAssertEqual(queue.remove([extra.id,tracks[0].id,"missing"]), 2)
+            XCTAssertEqual(queue.current, tracks[1])
+            XCTAssertEqual(queue.index, 0)
+            XCTAssertEqual(queue.mode, mode)
+            XCTAssertEqual(queue.remove([tracks[1].id]), 1)
+            XCTAssertNil(queue.current)
+            XCTAssertEqual(queue.tracks, [tracks[2]])
+            XCTAssertEqual(queue.remove([tracks[2].id]), 1)
+            XCTAssertTrue(queue.tracks.isEmpty)
+            XCTAssertFalse(queue.next())
+        }
+    }
+
+    func testShuffleEditsPreserveSurvivingHistoryAndNewItemsAreReachable() throws {
+        var queue = PlaybackQueue(mode: .shuffle)
+        var random = SeededQueueRandom()
+        _ = queue.start(tracks[0], in: tracks)
+        _ = queue.next(using: &random)
+        let current = try XCTUnwrap(queue.current)
+        let extra = LibraryTrack(relativePath: "extra.flac")
+        _ = queue.insert([extra], at: 0)
+        XCTAssertTrue(queue.previous())
+        XCTAssertEqual(queue.current, tracks[0])
+        XCTAssertTrue(queue.next(using: &random))
+        XCTAssertEqual(queue.current, current)
+        let unvisited = try XCTUnwrap(tracks.first { $0 != current && $0 != tracks[0] })
+        _ = queue.remove([unvisited.id])
+        XCTAssertTrue(queue.next(using: &random))
+        XCTAssertEqual(queue.current, extra)
+        XCTAssertTrue(queue.previous())
+        XCTAssertEqual(queue.current, current)
+        _ = queue.remove([tracks[0].id])
+        XCTAssertFalse(queue.hasPrevious)
+        XCTAssertTrue(queue.next(using: &random))
+        XCTAssertEqual(queue.current, extra)
+    }
+
+    func testLibraryDragValidatesLatestSourceExclusionAndRevision() throws {
+        let a = LibraryTrack(relativePath: "a.flac", sourceID: "a")
+        let b = LibraryTrack(relativePath: "b.flac", sourceID: "b")
+        let folder = { (id: String) in MusicFolder(id: id, name: id, bookmark: Data(), revision: "r", location: "", state: .available, trackCount: 1) }
+        var library = MusicLibrarySnapshot(folders: [folder("a"),folder("b")], tracks: [a,b])
+        let drag = LibraryQueueDrag(revision: library.revision, ids: [b.id,a.id])
+        let decoded = try LibraryQueueDrag.decode(drag.encoded())
+        XCTAssertEqual(decoded.tracks(in: library), [b,a])
+        XCTAssertNil(LibraryQueueDrag(revision: library.revision, ids: [a.id,a.id]).tracks(in: library))
+        XCTAssertNil(LibraryQueueDrag(revision: "old", ids: [a.id]).tracks(in: library))
+        XCTAssertNil(LibraryQueueDrag(revision: library.revision, ids: []).tracks(in: library))
+        library.excludedIDs = [a.id]
+        XCTAssertNil(drag.tracks(in: library))
+        library.excludedIDs = []
+        library.folders[1].state = .offline
+        XCTAssertNil(drag.tracks(in: library))
+        library.folders[1].state = .available
+        library.tracks.removeLast()
+        XCTAssertNil(drag.tracks(in: library))
+    }
+
     func testDragPayloadMapsSelectedIdentitiesToInsertionOffsets() throws {
         let drag = QueueDrag(queueID: UUID(), order: ["a", "b", "c", "d"], moving: ["a","c"])
         for destination in 0...4 { XCTAssertEqual(drag.offsets(to: destination), [0,2]) }

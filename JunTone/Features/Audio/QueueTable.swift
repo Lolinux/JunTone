@@ -23,11 +23,12 @@ struct QueueTable: NSViewRepresentable {
         table.delegate = context.coordinator
         table.target = context.coordinator
         table.doubleAction = #selector(Coordinator.playClicked)
-        table.registerForDraggedTypes([Coordinator.dragType])
+        table.registerForDraggedTypes([Coordinator.dragType, Coordinator.libraryDragType])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.setDraggingSourceOperationMask([], forLocal: false)
         table.makeMenu = { [weak coordinator = context.coordinator] row in coordinator?.menu(row: row) }
         table.playSelection = { [weak coordinator = context.coordinator] in coordinator?.playSelected() }
+        table.removeSelection = { [weak coordinator = context.coordinator] in coordinator?.removeSelected() }
         context.coordinator.table = table
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -44,6 +45,7 @@ struct QueueTable: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         static let dragType = NSPasteboard.PasteboardType("com.juntone.queue-order")
+        static let libraryDragType = NSPasteboard.PasteboardType(LibraryQueueDrag.typeIdentifier)
         weak var table: NSTableView?
         private var model: PlaybackModel
         private var tracks: [LibraryTrack] = []
@@ -57,7 +59,7 @@ struct QueueTable: NSViewRepresentable {
             guard let table else { return }
             self.model = model
             let replaced = queueID != model.queueID
-            let changed = replaced || tracks != model.queue.tracks || currentID != model.selectedTrack?.id || isPlaying != (model.snapshot.state == .playing) || self.library.revision != library.revision
+            let changed = replaced || tracks != model.queue.tracks || currentID != model.selectedTrack?.id || isPlaying != (model.snapshot.state == .playing) || self.library.folders != library.folders
             guard changed else { return }
             let selected = Set(table.selectedRowIndexes.compactMap { tracks.indices.contains($0) ? tracks[$0].id : nil })
             let origin = scroll.contentView.bounds.origin
@@ -99,7 +101,8 @@ struct QueueTable: NSViewRepresentable {
         }
 
         private func payload(_ info: any NSDraggingInfo) -> QueueDrag? {
-            guard info.draggingSource != nil, let queueID,
+            guard info.draggingSource != nil, let queueID, queueID == model.queueID,
+                  tracks == model.queue.tracks,
                   let items = info.draggingPasteboard.pasteboardItems, !items.isEmpty else { return nil }
             var moving: Set<String> = []
             for item in items {
@@ -110,15 +113,37 @@ struct QueueTable: NSViewRepresentable {
             return QueueDrag(queueID: queueID, order: tracks.map(\.id), moving: moving)
         }
 
+        private func libraryTracks(_ info: any NSDraggingInfo) -> [LibraryTrack]? {
+            guard info.draggingSource != nil, queueID == model.queueID, tracks == model.queue.tracks,
+                  let items = info.draggingPasteboard.pasteboardItems, !items.isEmpty else { return nil }
+            var result: [LibraryTrack] = []
+            var seen: Set<String> = []
+            for item in items {
+                guard let data = item.data(forType: Self.libraryDragType),
+                      let drag = try? LibraryQueueDrag.decode(data), let tracks = drag.tracks(in: library) else { return nil }
+                result.append(contentsOf: tracks.filter { seen.insert($0.id).inserted })
+            }
+            let existing = Set(tracks.map(\.id))
+            let additions = result.filter { !existing.contains($0.id) }
+            return additions.isEmpty ? nil : additions
+        }
+
         func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
-            guard payload(info)?.offsets(to: row) != nil else { return [] }
+            guard (0...tracks.count).contains(row) else { return [] }
+            let operation: NSDragOperation
+            if payload(info)?.offsets(to: row) != nil { operation = .move }
+            else if libraryTracks(info) != nil { operation = .copy }
+            else { return [] }
             tableView.setDropRow(row, dropOperation: .above)
-            return .move
+            return operation
         }
 
         func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
-            guard let drag = payload(info), let offsets = drag.offsets(to: row) else { return false }
-            return model.moveQueue(fromOffsets: offsets, toOffset: row, expectedIDs: drag.order, queueID: drag.queueID)
+            if let drag = payload(info), let offsets = drag.offsets(to: row) {
+                return model.moveQueue(fromOffsets: offsets, toOffset: row, expectedIDs: drag.order, queueID: drag.queueID)
+            }
+            guard let additions = libraryTracks(info) else { return false }
+            return model.enqueue(additions, at: row, bookmarks: library.playbackBookmarks) > 0
         }
 
         @objc func playClicked() {
@@ -130,24 +155,21 @@ struct QueueTable: NSViewRepresentable {
             model.playQueuedTrack(tracks[row].id)
         }
 
+        func removeSelected() {
+            guard let table, let queueID else { return }
+            let ids = Set(table.selectedRowIndexes.compactMap { tracks.indices.contains($0) ? tracks[$0].id : nil })
+            model.removeFromQueue(ids, expectedIDs: tracks.map(\.id), queueID: queueID)
+        }
+
         func menu(row: Int) -> NSMenu? {
             guard tracks.indices.contains(row), let table, let queueID else { return nil }
             if !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
-            let offsets = table.selectedRowIndexes, ids = tracks.map(\.id), playID = tracks[row].id
+            let ids = tracks.map(\.id)
+            let selected = Set(table.selectedRowIndexes.map { tracks[$0].id })
             let menu = NSMenu()
             menu.autoenablesItems = false
-            menu.addItem(item("播放") { [weak self] in
-                guard self?.model.queueID == queueID else { return }
-                self?.model.playQueuedTrack(playID)
-            })
-            menu.addItem(.separator())
-            menu.addItem(item("上移", enabled: offsets.first.map { $0 > 0 } ?? false) { [weak self] in
-                guard let first = offsets.first else { return }
-                self?.model.moveQueue(fromOffsets: offsets, toOffset: first - 1, expectedIDs: ids, queueID: queueID)
-            })
-            menu.addItem(item("下移", enabled: offsets.last.map { $0 + 1 < tracks.count } ?? false) { [weak self] in
-                guard let last = offsets.last else { return }
-                self?.model.moveQueue(fromOffsets: offsets, toOffset: last + 2, expectedIDs: ids, queueID: queueID)
+            menu.addItem(item("从队列移除") { [weak self] in
+                self?.model.removeFromQueue(selected, expectedIDs: ids, queueID: queueID)
             })
             return menu
         }
@@ -173,11 +195,13 @@ private final class QueueMenuAction {
 private final class QueueNativeTable: NSTableView {
     var makeMenu: ((Int) -> NSMenu?)?
     var playSelection: (() -> Void)?
+    var removeSelection: (() -> Void)?
     override func menu(for event: NSEvent) -> NSMenu? {
         makeMenu?(row(at: convert(event.locationInWindow, from: nil)))
     }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 36 || event.keyCode == 76 { playSelection?() }
+        else if (event.keyCode == 51 || event.keyCode == 117), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty { removeSelection?() }
         else { super.keyDown(with: event) }
     }
 }
