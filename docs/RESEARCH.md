@@ -244,3 +244,19 @@ Time Profiler 对修改前正常应用录制约 20 秒，修改后约 35 秒，�
 在正常应用的临时阶段日志中，加入/移除命令到表格开始绘制约 15–17ms；两次播放从 load 入口到 engine.play 返回约 0.49–0.53s，主要在引擎加载。独立 CLI 对三首 FLAC、各两轮测得 AVAudioPlayer 初始化约 0.40–0.68s，类型提示/映射 Data 不改变数量级；AVAudioFile 打开及首帧读取明显更快。同框架的 AVAudioEngine/AVAudioPlayerNode 静音探针启动 API 返回首次约 117ms、后续约 21–26ms，时钟前进，但尚未做真实声音输出与完整协议验收。
 
 Apple [AVAudioPlayer](https://developer.apple.com/documentation/avfaudio/avaudioplayer) 提供文件/内存播放器；[scheduleSegment](https://developer.apple.com/documentation/avfaudio/avaudioplayernode/schedulesegment(_:startingframe:framecount:at:completionhandler:)) 提供播放器节点的文件片段调度，可作为现有原生音频技术路线内的后续方案。这里并未更换正式引擎，也没有证据断言 AVAudioPlayer 内部必然全量解码或所有 FLAC 均一样慢。菜单选择后的系统跟踪/派发与应用内部执行分开计时；自动化输入时差不能当成人工菜单动画基准。详细数字、局限与清理结果见 [VALIDATION.md](VALIDATION.md)。
+
+## 0.0.20：正式后端接入有界解码（2026-11-08）
+
+Apple [AVAudioPlayerNode](https://developer.apple.com/documentation/avfaudio/avaudioplayernode) 区分节点/播放器样本时间，stop 会清计划并重置样本时间，完成回调中直接 stop 可能死锁；本轮用 generation + 回调异步提交 actor 防止旧事件影响新播放。[dataPlayedBack](https://developer.apple.com/documentation/avfaudio/avaudioplayernodecompletioncallbacktype/dataplayedback) 包含下游与输出设备延迟，故仅最后缓冲用它标记自然结束，前面以 dataRendered 回调补充少量 PCM。读取使用 AVAudioFile.read，可显式处理后续读取失败，未采用无法在每次读取点捕获错误的整文件调度。
+
+本机回归发现 AVAudioFile 非对齐帧跳转后的首个 read 可能短于请求（例如 44,100 帧处读取 16,316 而非 16,384 帧），实际位置与样本正确；修正为接受有效短读，只把声明末尾前零帧返回/读取异常当作失败。已有 XCTest 增加 EOF 后再跳转的样本内容验证，防止把合法音频误判损坏。
+
+核对 Xcode 27.1 SDK 的 AVAudioEngine.h / AVAudioPlayerNode.h：connectNode/playAudio 从 macOS 27.0 提供可抛错版本，26 在 availability 分支保留原 API。正常 Debug/Release 构建与 27.2 运行并不替代 26 运行验证。真实 FLAC 应用内计时来自 PlaybackModel 加载入口到 play API 返回，和 0.0.19 的计时边界相同；不把它当作首个可听声音、菜单关闭总时长或受控统计 A/B 基准。具体样本和结果见 [VALIDATION.md](VALIDATION.md)。
+
+### FLAC 末帧兼容证据
+
+一首现有 48 kHz / 24 位双声道样本声明 8,416,000 帧，AVAudioFile 在 8,413,184 帧之后抛错，改变读取大小或 PCM 格式无效；ExtAudioFile 提前返回成功 EOF，AVAssetReader 也漏样本后报完成。不能把后两者的“成功”作为文件完整的证明。AudioFile 包表的最后一个包实际返回零字节；根据前一个包的精确偏移和大小读到尾部 2,328 字节，其中 2,298 字节构成有效末帧，另有 30 字节附加内容。系统 AudioConverter 单独解出末帧 2,816 帧，末帧 PCM 与独立参考逐样本一致。
+
+经事前说明后，仅在忽略的 `.build/flac-check` 安装 SoundFile 0.14.0（BSD-3-Clause，wheel 内 libsndfile 1.2.2 为 LGPL-2.1）作独立对照：该样本全部 8,416,000 帧可解，24 位 PCM 的 MD5 与 STREAMINFO 相等；另一首 192 kHz / 24 位双声道样本 25,845,708 帧也完整匹配。不修改原文件，不将参考工具、原音频、PCM 或路径纳入仓库；应用与自动化测试均不依赖它。完整音频帧有效不代表末帧外附加字节属于标准 FLAC 数据。
+
+末帧校验依据 [RFC 9639 §9.3](https://www.rfc-editor.org/rfc/rfc9639.html#section-9.3) 的 CRC16（初值 0、多项式 0x8005）；包读取与系统解码分别使用 Apple [AudioFileReadPacketData](https://developer.apple.com/documentation/audiotoolbox/audiofilereadpacketdata(_:_:_:_:_:_:_:))、[AudioConverterFillComplexBuffer](https://developer.apple.com/documentation/audiotoolbox/audioconverterfillcomplexbuffer(_:_:_:_:_:_:))。项目只允许定位、CRC、格式与样本长度都匹配的最后一帧恢复；生成 FLAC 附加尾部、末尾跳转、CRC 损坏拒绝及原生完整结束均有回归，不把任意解码错误变为正常结束。

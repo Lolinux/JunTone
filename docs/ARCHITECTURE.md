@@ -23,19 +23,29 @@
 
 - `LibraryTrack` 保存可选来源 ID 与相对路径；正常多来源曲目身份为二者组合，兼容单来源仓储内部仍用相对路径。`MusicLibrarySnapshot` 汇总来源、source-aware 曲目与元数据，聚合 summary 不携带单个书签；播放单独接收可用来源的授权映射。SQLite 为持久化来源，UI 加载值快照。
 - `PlaybackFileAccess` 解析该书签、取得访问权，检查相对路径和规范化后的目录边界，拒绝路径穿越、缺失文件和符号链接。`ScopedAudioFile` 作为不可变资源持有访问权，析构时配对释放。
-- `AudioEngine` 协议隔离 UI，提供独立的 `setVolume`；`NativeAudioEngine` actor 独占 AVAudioPlayer，初始化/准备和控制不在 MainActor 中执行，不跨隔离域传递 AVAudioPlayer。
-- 引擎将当前 `ScopedAudioFile` 保留到停止、替换或清空；暂停/自然结束保留当前文件以便继续/重播。完成/解码错误代理经异步事件转回 actor，通过 session ID 忽略过期事件；跳转也更新事件 session。
+- `AudioEngine` 协议隔离 UI，提供独立的 `setVolume`；`NativeAudioEngine` actor 独占 AVAudioEngine、AVAudioPlayerNode 和 PCMFileReader，文件解码/图准备/控制不在 MainActor 中执行，不跨隔离域传递这些对象。
+- 引擎将当前 `ScopedAudioFile` 保留到停止、替换或清空；暂停/自然结束保留当前文件以便继续/重播。读取失败在 actor 中停止并清理，节点完成回调只异步提交给 actor，不在渲染回调里直接 stop；generation UUID 在跳转/停止/替换前更新，拒绝其余旧回调。
 - `PlaybackModel` 在 MainActor 管理加载、命令和 200ms 时钟同步。请求标识隔离旧加载结果；命令标识防止旧时钟快照覆盖跳转/暂停。加载中停止会取消加载，不允许旧结果触发播放。
 - `PlaybackQueue` 是不依赖 UI/引擎的值模型，保存相对路径顺序、当前下标和模式，区分手动切歌与自然完成策略。顺序模式不回绕，单曲循环仅影响自然完成，列表循环首尾回绕。随机模式使用每轮无重复的下标袋，首轮排除当前锚点；新轮包含全部曲目，多首时不立即重复。最多保留 1024 项访问历史供上一首/下一首往返，含加载失败的选择；显式点歌/模式变更重置历史，重复设置同一模式不重置。`WelcomeView` 双击或上下文播放只传入当前选中可用歌曲的显示顺序，不再以所有可见结果建队列。搜索和授权未变化的同目录重扫不修改队列，下一次点击歌曲才使用新快照。
-- `PlaybackSnapshot.completedNaturally` 只由引擎成功完成代理设为 true；手动 seek 到末尾仍是 ended，但该标记为 false。`PlaybackModel` 只消费自然结束，按当前模式决定下一项或重播，加载时替换 session 并结束旧轮询；顺序模式队尾停止。单曲循环也重新取得访问权/加载，不承诺无缝。手动重播重新启动轮询。
+- `PlaybackSnapshot.completedNaturally` 只由最后一块 PCM 的 dataPlayedBack 回调设为 true；手动 seek 到末尾仍是 ended，但该标记为 false。`PlaybackModel` 只消费自然结束，按当前模式决定下一项或重播，加载时替换 session 并结束旧轮询；顺序模式队尾停止。单曲循环也重新取得访问权/加载，不承诺无缝。手动重播重新启动轮询。
 - 停止保留队列/当前项并回零，重播从头开始；当前来源授权变化/失效/移除时 reset 清空队列但保留模式。队列可手动调序但不入库；错误在所有模式下停止自动播放/重试。加载、文件访问或运行时解码失败停在当前项，显示错误并允许手动下一首；不自动跳过失败文件。
 - `PlaybackControls` 仅绑定状态和发出命令，拖动时暂存滑块位置，松手提交跳转。暂停时跳转保持暂停；上一首/下一首始终启动目标曲目，边界按钮由队列的模式/历史决定。右侧模式图标的菜单绑定模式，切换仅更新队列策略与偏好，不调用音频控制；菜单勾选当前模式，悬停与无障碍值提供名称。移除常驻状态和队列编号，加载时保留进度指示，错误仍显示。歌曲信息、主要播放操作和次要操作分区，进度行位于下方；图标按钮保留 help 和 accessibilityLabel。
 
 - `PlaybackModePreferences` 将模式枚举的原始值写入 UserDefaults 的 `playback.mode`；未知值回退顺序。由 `MusicWorkspace` 注入 `PlaybackModel`，测试可用独立 suite；不保存当前曲、历史或进度，启动不自动播放。
 - `PlaybackVolume` 是纯值状态，保存最后非零音量及静音标志；静音时输出/滑杆为 0，恢复时用保留值，向上调节解除静音。拒绝非有限输入，其余限制在 0–1。`PlaybackVolumePreferences` 将二者作为字典存入 UserDefaults 的 `playback.volume`，缺失/损坏数据默认 50%，未知范围经归一化处理。
 - 音量更新使用独立单任务和修订号，等待旧写完成后只应用最新目标，避免逐次拖动排队和迟到值覆盖；不修改播放命令标识、进度或暂停状态。每次文件加载后、调用 play 前等待音量写入完成，包含首次恢复的静音偏好。停止/目录重置不取消音量设置或清空偏好。
-- `NativeAudioEngine` 保留音量并同步当前 AVAudioPlayer.volume；新文件加载继承设置，停止/卸载仍保留。快照的 volume 读取实际播放器属性（无播放器时读保留值），用于原生结果核对。该属性不反向覆盖 UI 的最新目标，不访问系统/输出设备音量。
+- `NativeAudioEngine` 保留音量并同步 AVAudioPlayerNode.volume；新文件加载继承设置，停止/卸载仍保留。快照的 volume 读取实际播放器属性（无播放器时读保留值），用于原生结果核对。该属性不反向覆盖 UI 的最新目标，不访问系统/输出设备音量。
 - `PlaybackVolumeControl` 独立呈现扬声器按钮和弹出面板，提供滑杆、当前百分比/静音状态及静音按钮；图标配 help / 无障碍名称，主播放栏保持紧凑。
+
+## 按需解码与播放器时钟（0.0.20）
+
+`PCMFileReader` 单独持有 AVAudioFile 和 ScopedAudioFile，读取 Float32 非交错 PCM；每次分配最多 16,384 帧，不将整首解码到内存。NativeAudioEngine 最多排队 3 块，普通块以 dataRendered 回调补充，最后一块以 dataPlayedBack（含下游/输出设备延迟）确认自然结束。应用持有有界 PCM 队列，系统图/输出仍有自身缓存，不能把这三块预算当成整个进程的内存上限。读取失败或在声明末尾前返回零帧是错误，短读本身合法（未对齐跳转可能出现），不误报或静默跳过损坏文件。
+
+播放位置由起始文件帧 + playerTime 的样本时间计算；暂停时冻结位置并暂停图，继续时恢复图/节点；跳转先换 generation、stop 清除旧计划并重置节点时间线，再按文件帧定位和预备少量缓冲。手动跳到末尾设 ended 但不设 completedNaturally；播放结束可从头重新预备/播放。暂停/自然结束保留解码器及文件授权，停止/卸载/错误先停止节点和图，再关闭解码器、释放授权，音量保留。图意外停止由 snapshot 报 failed，暂不自动修复输出设备变化。
+
+`FLACTailRecovery` 处理本机实际发现的末帧兼容问题：音频完整但末帧后有额外数据时，系统 AudioFile 可能把最后一个包索引成零字节。只有读取位置属于最后一帧、包表与声明总帧数一致、定位精确、帧 CRC16 有效且系统 AudioConverter 解码帧数完全匹配，才补充该帧的 PCM；其他失败继续报错。额外缓存最多一个 FLAC 帧（65,535 帧），压缩输入限制为系统最大包大小且不超过 8 MiB，候选前缀最多 32 次，不扫描或缓存整首文件。辅助句柄只在原 scoped lease 内打开，正常播放仍沿用 AVAudioFile；不引入第三方解码器。
+
+macOS 27 使用可抛错的 connectNode/playAudio；26 使用原连接/播放接口回退，并检查节点启动状态；26 仍待实机验证。重新加载按文件采样率/声道连接到 mainMixer，由系统转换至默认输出；不引入 DSP、固定设备或 Bit-perfect 承诺。PlaybackModel 只增加从加载入口到 play 返回的匿名毫秒日志，UI 和现有队列/模式策略不变。
 
 ## 多来源播放与窗口生命周期
 
@@ -113,7 +123,7 @@
 | 模块 | 职责 | 依赖规则 |
 |---|---|---|
 | App / UI | 生命周期、界面状态、用户操作 | 使用用例/接口，不直接查数据库或持有解码对象 |
-| AudioEngine | 播放状态、时钟、暂停/停止、跳转、音量、结束与错误事件 | 用协议隐藏 AVAudioPlayer，允许将来替换 libmpv |
+| AudioEngine | 播放状态、时钟、暂停/停止、跳转、音量、结束与错误事件 | 用协议隐藏原生按需解码与音频图，允许将来替换后端 |
 | MusicLibrary | 目录授权、递归/增量扫描、文件识别、元数据、封面与搜索 | 后台扫描，调用授权、元数据与仓储服务 |
 | Playlist | 队列、当前项、上一首/下一首、自然结束策略 | 操作 Track ID 和 AudioEngine，不依赖 View |
 | Lyrics | LRC 解析、排序、按时间定位 | 纯逻辑不依赖 SwiftUI，不负责音频时钟 |

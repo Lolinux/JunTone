@@ -184,6 +184,7 @@ final class PlaybackModel {
     }
 
     private func load(_ track: LibraryTrack, bookmark: Data) {
+        let started = ProcessInfo.processInfo.systemUptime
         invalidate()
         let id = session
         self.bookmark = bookmark
@@ -207,7 +208,8 @@ final class PlaybackModel {
                 self.isLoading = false
                 self.operation = nil
                 self.startPolling(session: id)
-                AppLog.audio.info("Queue track playback started")
+                let milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                AppLog.audio.info("Queue track playback started: milliseconds=\(milliseconds)")
             } catch {
                 guard let self, self.session == id else { return }
                 self.isLoading = false

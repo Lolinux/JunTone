@@ -10,13 +10,15 @@ final class AudioPlaybackTests: XCTestCase {
         return directory
     }
 
-    private func wave(in directory: URL, silent: Bool = false) throws -> URL {
+    private func wave(in directory: URL, silent: Bool = false, seconds: Double = 2, sampleRate: Double = 44100, channels: AVAudioChannelCount = 1) throws -> URL {
         let url = directory.appending(path: "中文 测试.wav")
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88200))
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * sampleRate)))
         buffer.frameLength = buffer.frameCapacity
-        let channel = try XCTUnwrap(buffer.floatChannelData)[0]
-        for i in 0..<Int(buffer.frameLength) { channel[i] = silent ? 0 : Float(sin(Double(i) * 440 * 2 * .pi / 44100) * 0.1) }
+        let pointers = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<Int(channels) {
+            for i in 0..<Int(buffer.frameLength) { pointers[channel][i] = silent ? 0 : Float(sin(Double(i) * 440 * 2 * .pi / sampleRate) * 0.1) }
+        }
         let output = try AVAudioFile(forWriting: url, settings: format.settings)
         try output.write(from: buffer)
         return url
@@ -237,6 +239,141 @@ final class AudioPlaybackTests: XCTestCase {
         XCTAssertEqual(result.state, .playing)
         _ = await engine.stop()
         XCTAssertEqual(access.stops, 2)
+    }
+
+    func testStreamingPrerollIsBoundedAndPauseDoesNotReadTheWholeFile() async throws {
+        let root = try fixtureDirectory()
+        let url = try wave(in: root, silent: true, seconds: 30)
+        let engine = NativeAudioEngine(volume: 0)
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: RecordingAccess(root: root)))
+        let initialFrames = await engine.decodedFrameCount
+        let initialBuffers = await engine.queuedBufferCount
+        XCTAssertEqual(initialFrames, AVAudioFramePosition(PCMFileReader.bufferFrames) * 3)
+        XCTAssertEqual(initialBuffers, NativeAudioEngine.maximumQueuedBuffers)
+        _ = try await engine.play()
+        try await Task.sleep(for: .milliseconds(180))
+        _ = await engine.pause()
+        try await Task.sleep(for: .milliseconds(80))
+        let frames = await engine.decodedFrameCount
+        let count = await engine.queuedBufferCount
+        XCTAssertLessThan(frames, 44_100 * 2)
+        XCTAssertLessThanOrEqual(count, NativeAudioEngine.maximumQueuedBuffers)
+        try await Task.sleep(for: .milliseconds(100))
+        let still = await engine.decodedFrameCount
+        XCTAssertEqual(still, frames)
+        _ = await engine.unload()
+    }
+
+    func testOldFinalCallbacksCannotEndSeekStopOrReplacement() async throws {
+        let root = try fixtureDirectory()
+        let url = try wave(in: root, silent: true)
+        let access = RecordingAccess(root: root)
+        let engine = NativeAudioEngine(volume: 0)
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: access))
+        _ = try await engine.play()
+        _ = try await engine.seek(to: 1.96)
+        _ = try await engine.seek(to: 0.2)
+        try await Task.sleep(for: .milliseconds(180))
+        var result = await engine.snapshot()
+        XCTAssertEqual(result.state, .playing)
+        XCTAssertFalse(result.completedNaturally)
+        XCTAssertLessThan(result.position, 1)
+        _ = try await engine.seek(to: 1.96)
+        _ = await engine.stop()
+        try await Task.sleep(for: .milliseconds(120))
+        result = await engine.snapshot()
+        XCTAssertEqual(result.state, .stopped)
+        XCTAssertFalse(result.completedNaturally)
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: access))
+        _ = try await engine.play()
+        try await Task.sleep(for: .milliseconds(120))
+        result = await engine.snapshot()
+        XCTAssertEqual(result.state, .playing)
+        XCTAssertFalse(result.completedNaturally)
+        _ = await engine.unload()
+        XCTAssertEqual(access.stops, 2)
+    }
+
+    func testSwitchingRatesAndChannelsRebuildsGraphAndReleasesOldLease() async throws {
+        let engine = NativeAudioEngine(volume: 0)
+        var accesses: [RecordingAccess] = []
+        for (rate, channels) in [(44_100.0, UInt32(1)), (96_000.0, UInt32(2)), (48_000.0, UInt32(1))] {
+            let root = try fixtureDirectory()
+            let url = try wave(in: root, silent: true, sampleRate: rate, channels: channels)
+            let access = RecordingAccess(root: root)
+            accesses.append(access)
+            let result = try await engine.load(ScopedAudioFile(url: url, root: root, access: access))
+            XCTAssertEqual(result.duration, 2, accuracy: 0.01)
+            _ = try await engine.play()
+            try await Task.sleep(for: .milliseconds(80))
+            let playing = await engine.snapshot()
+            XCTAssertEqual(playing.state, .playing)
+            XCTAssertGreaterThan(playing.position, 0.02)
+            for previous in accesses.dropLast() { XCTAssertEqual(previous.stops, 1) }
+        }
+        _ = await engine.unload()
+        for access in accesses { XCTAssertEqual(access.stops, 1) }
+    }
+
+    func testCancelledLoadDoesNotReplaceAudibleSession() async throws {
+        let root = try fixtureDirectory()
+        let url = try wave(in: root, silent: true)
+        let old = RecordingAccess(root: root), cancelled = RecordingAccess(root: root)
+        let engine = NativeAudioEngine(volume: 0)
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: old))
+        _ = try await engine.play()
+        let operation = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await engine.load(ScopedAudioFile(url: url, root: root, access: cancelled))
+        }
+        do { _ = try await operation.value; XCTFail("Cancelled load must fail") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        let result = await engine.snapshot()
+        XCTAssertEqual(result.state, .playing)
+        XCTAssertEqual(old.stops, 0)
+        XCTAssertEqual(cancelled.stops, 1)
+        _ = await engine.unload()
+        XCTAssertEqual(old.stops, 1)
+    }
+
+    func testReadFailureAfterPrerollStopsAndReleasesLease() async throws {
+        let root = try fixtureDirectory()
+        let url = try wave(in: root, silent: true, seconds: 30)
+        let access = RecordingAccess(root: root)
+        let engine = NativeAudioEngine(volume: 0)
+        _ = try await engine.load(ScopedAudioFile(url: url, root: root, access: access))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 0); try handle.close()
+        _ = try await engine.play()
+        let deadline = ContinuousClock.now + .seconds(4)
+        var result = await engine.snapshot()
+        while result.state == .playing && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            result = await engine.snapshot()
+        }
+        XCTAssertEqual(result.state, .failed)
+        XCTAssertFalse(result.completedNaturally)
+        XCTAssertEqual(access.stops, 1)
+        _ = await engine.unload()
+    }
+
+    func testRepeatedPauseResumeKeepsClockContinuous() async throws {
+        let root = try fixtureDirectory()
+        let engine = NativeAudioEngine(volume: 0)
+        _ = try await engine.load(ScopedAudioFile(url: wave(in: root, silent: true, seconds: 10), root: root, access: RecordingAccess(root: root)))
+        _ = try await engine.play()
+        var last: TimeInterval = 0
+        for _ in 0..<3 {
+            try await Task.sleep(for: .milliseconds(80))
+            let paused = await engine.pause()
+            XCTAssertGreaterThan(paused.position, last)
+            try await Task.sleep(for: .milliseconds(60))
+            let stable = await engine.snapshot()
+            XCTAssertEqual(stable.position, paused.position, accuracy: 0.001)
+            _ = try await engine.play()
+            last = paused.position
+        }
+        _ = await engine.unload()
     }
 
     func testPlaybackFileAccessRejectsTraversalAndEscapingSymlinks() async throws {
