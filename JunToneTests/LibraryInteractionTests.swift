@@ -93,7 +93,7 @@ final class LibraryInteractionTests: XCTestCase {
         let before = try await index.librarySnapshot()
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE excluded_tracks; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE excluded_tracks; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let after = try await SQLiteLibraryIndex(fileURL: url).librarySnapshot()
         XCTAssertEqual(after, before)
@@ -137,7 +137,7 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
         XCTAssertEqual(sqlite3_column_int(row,0), 4)
         sqlite3_finalize(row)
-        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=5", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=6", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let after = try await index.load()
         XCTAssertEqual(after, before)

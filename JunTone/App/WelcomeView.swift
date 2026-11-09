@@ -7,6 +7,9 @@ struct WelcomeView: View {
     @State private var metadata: TrackMetadataModel
     @State private var search: LibrarySearchModel
     @State private var excludedSearch: LibrarySearchModel
+    @State private var destination: MusicDestination? = .library
+    @State private var playlistEditor: PlaylistEditor?
+    @State private var pendingPlaylistDeletion: SavedPlaylist?
     @State private var selectedSource: String?
     @State private var selectedTracks: Set<String> = []
     @State private var sortOrder = [LibraryTableData.titleOrder]
@@ -31,13 +34,24 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                libraryPane.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
-                if workspace.isQueueVisible {
-                    Divider()
-                    PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
+            NavigationSplitView {
+                PlaylistSidebar(workspace: workspace, selection: $destination, create: newPlaylist,
+                                rename: { playlistEditor = .rename($0) }, delete: { pendingPlaylistDeletion = $0 })
+            } detail: {
+                HStack(spacing: 0) {
+                    if case let .playlist(id) = destination, let playlist = workspace.playlists.playlist(id) {
+                        PlaylistPane(playlist: playlist, workspace: workspace,
+                                     rename: { playlistEditor = .rename(playlist) }, delete: { pendingPlaylistDeletion = playlist })
+                            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        libraryPane.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if workspace.isQueueVisible {
+                        Divider()
+                        PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
+                    }
                 }
-            }
+            }.navigationSplitViewStyle(.balanced)
             Divider()
             PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() })
                 .fixedSize(horizontal: false, vertical: true)
@@ -45,12 +59,38 @@ struct WelcomeView: View {
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
         .task {
             library.restoreIfNeeded()
+            workspace.playlists.restoreIfNeeded()
             configureLibrary()
         }
         .onChange(of: library.revision) {
             configureLibrary()
             if let selectedSource, !library.folders.contains(where: { $0.id == selectedSource }) { self.selectedSource = nil }
         }
+        .onChange(of: workspace.playlists.createdID) {
+            if let id = workspace.playlists.createdID { destination = .playlist(id) }
+        }
+        .onChange(of: workspace.playlists.playlists) {
+            if case let .playlist(id) = destination, workspace.playlists.playlist(id) == nil { destination = .library }
+        }
+        .sheet(item: $playlistEditor) { editor in
+            PlaylistNameSheet(title: editor.playlist == nil ? "新建播放列表" : "重命名播放列表", initialName: editor.playlist?.name ?? suggestedPlaylistName,
+                              existingNames: workspace.playlists.playlists.filter { $0.id != editor.playlist?.id }.map(\.name)) { name in
+                if let playlist = editor.playlist { workspace.playlists.rename(playlist, to: name) }
+                else { workspace.playlists.create(name) }
+            }
+        }
+        .alert("删除播放列表？", isPresented: Binding(get: { pendingPlaylistDeletion != nil }, set: { if !$0 { pendingPlaylistDeletion = nil } })) {
+            Button("删除", role: .destructive) {
+                if let playlist = pendingPlaylistDeletion { workspace.playlists.delete(playlist) }
+                pendingPlaylistDeletion = nil
+            }
+            Button("取消", role: .cancel) { pendingPlaylistDeletion = nil }
+        } message: {
+            Text("“\(pendingPlaylistDeletion?.name ?? "")”及其歌曲顺序将被删除。音乐库和原文件保留。")
+        }
+        .alert("播放列表操作未完成", isPresented: Binding(get: { workspace.playlists.errorMessage != nil }, set: { if !$0 { workspace.playlists.clearError() } })) {
+            Button("好") { workspace.playlists.clearError() }
+        } message: { Text(workspace.playlists.errorMessage ?? "") }
         .onChange(of: activeSearch.results) { rebuildRows() }
         .onChange(of: sortOrder) { rebuildRows() }
         .onChange(of: selectedSource) { selectedTracks = []; rebuildRows() }
@@ -112,6 +152,24 @@ struct WelcomeView: View {
         let tracks = LibraryTableData.playable(rows, selected: selected)
         guard let track = tracks.first(where: { $0.id == id }) else { return }
         playback.play(track, in: tracks, bookmarks: library.playbackBookmarks)
+    }
+
+    private var suggestedPlaylistName: String {
+        let names = workspace.playlists.playlists.map(\.name)
+        var name = "新播放列表", number = 2
+        while (try? SavedPlaylist.uniqueName(name, existing: names)) == nil {
+            name = "新播放列表 \(number)"
+            number += 1
+        }
+        return name
+    }
+
+    private func newPlaylist() { playlistEditor = .create }
+
+    private func addToPlaylist(_ id: String, selected: Set<String>) {
+        guard let playlist = workspace.playlists.playlist(id) else { return }
+        let tracks = rows.filter { selected.contains($0.id) }.map(\.track)
+        workspace.playlists.insert(tracks.map { PlaylistItem.capture($0, in: library.library) }, into: playlist)
     }
 
     private func enqueue(_ ids: Set<String>) {
@@ -210,7 +268,13 @@ struct WelcomeView: View {
             let isFiltering = !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (showExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: showExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "换个关键词试试，或清除搜索。" : (showExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
-            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore)
+            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist)
         }
     }
+}
+
+private enum PlaylistEditor: Identifiable {
+    case create, rename(SavedPlaylist)
+    var id: String { playlist?.id ?? "create" }
+    var playlist: SavedPlaylist? { if case let .rename(value) = self { value } else { nil } }
 }

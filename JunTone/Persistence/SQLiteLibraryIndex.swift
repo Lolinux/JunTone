@@ -354,7 +354,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
     }
     func markLegacyImported() throws { try withConnection { try execute("UPDATE library_state SET legacy_checked=1 WHERE id=1", $0) } }
 
-    private func withConnection<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+    func withConnection<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
         try Task.checkCancellation()
         do { try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true) }
         catch { throw LibraryIndexError.databaseUnavailable }
@@ -371,14 +371,15 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
             try check(sqlite3_step(row), expected: SQLITE_ROW, database)
             return sqlite3_column_int(row, 0)
         }
-        guard version <= 5 else { throw LibraryIndexError.unsupportedVersion }
+        guard version <= 6 else { throw LibraryIndexError.unsupportedVersion }
         if version == 0 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
                 try createSourceTables(database)
                 try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
                 try execute("INSERT INTO library_state VALUES(1, 0)", database)
                 try createExclusionTable(database)
-                try execute("PRAGMA user_version=5", database)
+                try createPlaylistTables(database)
+                try execute("PRAGMA user_version=6", database)
             }
         } else if version < 4 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
@@ -398,13 +399,21 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 try execute("INSERT INTO library_state VALUES(1, 1)", database)
                 try Task.checkCancellation()
                 try createExclusionTable(database)
-                try execute("PRAGMA user_version=5", database)
+                try createPlaylistTables(database)
+                try execute("PRAGMA user_version=6", database)
             }
         } else if version == 4 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
                 try createExclusionTable(database)
                 try Task.checkCancellation()
-                try execute("PRAGMA user_version=5", database)
+                try createPlaylistTables(database)
+                try execute("PRAGMA user_version=6", database)
+            }
+        } else if version == 5 {
+            try transaction(database, begin: "BEGIN IMMEDIATE") {
+                try createPlaylistTables(database)
+                try Task.checkCancellation()
+                try execute("PRAGMA user_version=6", database)
             }
         }
         return try body(database)
@@ -460,7 +469,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
     }
 
 
-    private func transaction<T>(_ database: OpaquePointer, begin: String, _ body: () throws -> T) throws -> T {
+    func transaction<T>(_ database: OpaquePointer, begin: String, _ body: () throws -> T) throws -> T {
         try execute(begin, database)
         do {
             let result = try body()
@@ -472,7 +481,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         }
     }
 
-    private func statement<T>(_ sql: String, _ database: OpaquePointer, _ body: (OpaquePointer) throws -> T) throws -> T {
+    func statement<T>(_ sql: String, _ database: OpaquePointer, _ body: (OpaquePointer) throws -> T) throws -> T {
         var pointer: OpaquePointer?
         try check(sqlite3_prepare_v2(database, sql, -1, &pointer, nil), database)
         guard let pointer else { throw LibraryIndexError.databaseUnavailable }
@@ -480,38 +489,38 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         return try body(pointer)
     }
 
-    private func execute(_ sql: String, _ database: OpaquePointer) throws { try check(sqlite3_exec(database, sql, nil, nil, nil), database) }
-    private func check(_ status: Int32, expected: Int32 = SQLITE_OK, _ database: OpaquePointer) throws {
+    func execute(_ sql: String, _ database: OpaquePointer) throws { try check(sqlite3_exec(database, sql, nil, nil, nil), database) }
+    func check(_ status: Int32, expected: Int32 = SQLITE_OK, _ database: OpaquePointer) throws {
         guard status == expected else { throw failure(database) }
     }
-    private func failure(_ database: OpaquePointer) -> LibraryIndexError {
+    func failure(_ database: OpaquePointer) -> LibraryIndexError {
         AppLog.persistence.error("SQLite index operation failed; code \(sqlite3_errcode(database))")
         return .databaseUnavailable
     }
-    private func bind(_ value: String?, to index: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
+    func bind(_ value: String?, to index: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
         guard let value else { return try check(sqlite3_bind_null(row, index), database) }
         guard let length = Int32(exactly: value.utf8.count) else { throw LibraryIndexError.invalidRecord }
         let status = value.withCString { sqlite3_bind_text(row, index, $0, length, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
         try check(status, database)
     }
-    private func bind(_ value: Data?, to index: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
+    func bind(_ value: Data?, to index: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
         guard let value else { return try check(sqlite3_bind_null(row, index), database) }
         if value.isEmpty { return try check(sqlite3_bind_zeroblob(row, index, 0), database) }
         guard let length = Int32(exactly: value.count) else { throw LibraryIndexError.invalidRecord }
         let status = value.withUnsafeBytes { sqlite3_bind_blob(row, index, $0.baseAddress, length, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
         try check(status, database)
     }
-    private func text(_ row: OpaquePointer, _ column: Int32) -> String? {
+    func text(_ row: OpaquePointer, _ column: Int32) -> String? {
         guard let pointer = sqlite3_column_text(row, column) else { return nil }
         return String(decoding: UnsafeBufferPointer(start: pointer, count: Int(sqlite3_column_bytes(row, column))), as: UTF8.self)
     }
-    private func blob(_ row: OpaquePointer, _ column: Int32) -> Data? {
+    func blob(_ row: OpaquePointer, _ column: Int32) -> Data? {
         guard sqlite3_column_type(row, column) != SQLITE_NULL else { return nil }
         let count = Int(sqlite3_column_bytes(row, column))
         guard count > 0, let pointer = sqlite3_column_blob(row, column) else { return Data() }
         return Data(bytes: pointer, count: count)
     }
-    private func validPath(_ path: String) -> Bool {
+    func validPath(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         return !parts.isEmpty && !path.contains("\0") && !parts.contains { $0.isEmpty || $0 == "." || $0 == ".." }
     }

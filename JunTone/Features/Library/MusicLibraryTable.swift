@@ -15,6 +15,9 @@ struct MusicLibraryTable: View {
     let enqueue: (Set<String>) -> Void
     let exclude: (Set<String>) -> Void
     let restore: (Set<String>) -> Void
+    let playlists: [SavedPlaylist]
+    let playlistWorking: Bool
+    let addToPlaylist: (String, Set<String>) -> Void
 
     var body: some View {
         Table(selection: $selection, sortOrder: $sortOrder) {
@@ -70,6 +73,12 @@ struct MusicLibraryTable: View {
                         .disabled(LibraryTableData.playable(rows, selected: ids).isEmpty)
                     Button("加入队列") { enqueue(ids) }
                         .disabled(LibraryTableData.playable(rows, selected: ids).isEmpty)
+                    Menu("添加到播放列表") {
+                        if playlists.isEmpty { Text("先在侧栏新建播放列表") }
+                        ForEach(playlists) { playlist in
+                            Button(playlist.name) { addToPlaylist(playlist.id, ids) }
+                        }
+                    }.disabled(playlistWorking || playlists.isEmpty)
                     Divider()
                     Button("从音乐库排除…", role: .destructive) { exclude(ids) }.disabled(isWorking)
                 }

@@ -260,3 +260,13 @@ Apple [AVAudioPlayerNode](https://developer.apple.com/documentation/avfaudio/ava
 经事前说明后，仅在忽略的 `.build/flac-check` 安装 SoundFile 0.14.0（BSD-3-Clause，wheel 内 libsndfile 1.2.2 为 LGPL-2.1）作独立对照：该样本全部 8,416,000 帧可解，24 位 PCM 的 MD5 与 STREAMINFO 相等；另一首 192 kHz / 24 位双声道样本 25,845,708 帧也完整匹配。不修改原文件，不将参考工具、原音频、PCM 或路径纳入仓库；应用与自动化测试均不依赖它。完整音频帧有效不代表末帧外附加字节属于标准 FLAC 数据。
 
 末帧校验依据 [RFC 9639 §9.3](https://www.rfc-editor.org/rfc/rfc9639.html#section-9.3) 的 CRC16（初值 0、多项式 0x8005）；包读取与系统解码分别使用 Apple [AudioFileReadPacketData](https://developer.apple.com/documentation/audiotoolbox/audiofilereadpacketdata(_:_:_:_:_:_:_:))、[AudioConverterFillComplexBuffer](https://developer.apple.com/documentation/audiotoolbox/audioconverterfillcomplexbuffer(_:_:_:_:_:_:))。项目只允许定位、CRC、格式与样本长度都匹配的最后一帧恢复；生成 FLAC 附加尾部、末尾跳转、CRC 损坏拒绝及原生完整结束均有回归，不把任意解码错误变为正常结束。
+
+## 0.0.21：保存播放列表与导航（2026-11-09）
+
+Apple [Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars) 将播放列表列为侧栏承载的内容集合，并提醒侧栏占据较多空间。本项目据此采用系统可收起侧栏，中央延续歌曲表格，当前队列仍由独立图标按需打开；不将来源管理按钮复制到每个列表。具体尺寸、默认布局与中文文案是项目选择，实际观察单独记录，不宣称已经完成全面设计评审。
+
+保存列表的手动顺序使用原生 [NSTableViewDataSource](https://developer.apple.com/documentation/appkit/nstableviewdatasource) 的拖动源、插入指示、validateDrop/acceptDrop；行展示不接管鼠标，保留表格选择/键盘激活。侧栏接受曲库 NSItemProvider 的异步数据表示后重验版本。原生回调/异步载荷测试与真正鼠标落点分别作为证据，不把程序调用回调当成人工拖动。
+
+参考 [SQLite 外键动作](https://sqlite.org/foreignkeys.html#fk_actions)：列表与条目使用 ON DELETE CASCADE，条目对曲库来源/文件不设外键。这样全量重扫临时删除/重写曲目，以及用户移除来源，都不会通过级联破坏保存列表。来源/文件可用状态从当前索引解析，轻量标签回退保留失效项；新来源或跨路径修复仍待后续设计。
+
+本轮实际检查旧 v5 曲库迁移逐字段保留，正常沙盒现有 FLAC 列表播放与暂停编辑；独立正常沙盒使用真实副本、可卸载 APFS 磁盘和重启核对离线/重连。详细执行边界、测试数量、用户实际拖动反馈与未验证事项见 [VALIDATION.md](VALIDATION.md)。
