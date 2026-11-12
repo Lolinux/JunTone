@@ -38,7 +38,7 @@ struct WelcomeView: View {
                 PlaylistSidebar(workspace: workspace, selection: $destination, create: newPlaylist,
                                 rename: { playlistEditor = .rename($0) }, delete: { pendingPlaylistDeletion = $0 })
             } detail: {
-                HStack(spacing: 0) {
+                Group {
                     if case let .playlist(id) = destination, let playlist = workspace.playlists.playlist(id) {
                         PlaylistPane(playlist: playlist, workspace: workspace,
                                      rename: { playlistEditor = .rename(playlist) }, delete: { pendingPlaylistDeletion = playlist })
@@ -46,10 +46,19 @@ struct WelcomeView: View {
                     } else {
                         libraryPane.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if workspace.isQueueVisible {
-                        Divider()
-                        PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
-                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    Group {
+                        if workspace.isQueueVisible {
+                            PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)) }
+                                .shadow(color: .black.opacity(0.15), radius: 14, y: 5)
+                                .padding(12)
+                                .transition(.opacity)
+                        }
+                    }.animation(.easeOut(duration: 0.14), value: workspace.isQueueVisible)
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
@@ -107,6 +116,7 @@ struct WelcomeView: View {
             Text("原文件不会删除，更新曲库后也不会重新加入。可在“已排除的歌曲”中恢复。")
         }
         .onChange(of: playback.errorMessage) { if playback.errorMessage != nil { library.checkAvailability() } }
+        .onExitCommand { workspace.isQueueVisible = false }
     }
 
     private var libraryPane: some View {

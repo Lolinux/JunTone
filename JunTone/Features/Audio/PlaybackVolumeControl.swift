@@ -30,9 +30,21 @@ struct PlaybackVolumeControl: View {
                     .buttonStyle(.borderless)
                     .help(model.volume.isMuted ? "恢复音量（\(Int((model.volume.level * 100).rounded()))%）" : "静音")
                     .accessibilityLabel(model.volume.isMuted ? "取消静音" : "静音")
-                    Slider(value: Binding(get: { model.volume.sliderValue }, set: { model.setVolume($0) }), in: 0...1, step: 0.01)
+                    // Keep percentage-sized changes without asking the system
+                    // slider to render a tick for every percentage point.
+                    Slider(value: Binding(
+                        get: { model.volume.sliderValue },
+                        set: { model.setVolume(($0 * 100).rounded() / 100) }
+                    ), in: 0...1)
                         .accessibilityLabel("音量调节")
                         .accessibilityValue("\(model.volume.percent)%")
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: model.setVolume(min(1, model.volume.sliderValue + 0.01))
+                            case .decrement: model.setVolume(max(0, model.volume.sliderValue - 0.01))
+                            @unknown default: break
+                            }
+                        }
                 }
             }
             .padding(16).frame(width: 220)

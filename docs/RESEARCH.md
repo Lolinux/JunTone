@@ -270,3 +270,9 @@ Apple [Sidebars](https://developer.apple.com/design/human-interface-guidelines/s
 参考 [SQLite 外键动作](https://sqlite.org/foreignkeys.html#fk_actions)：列表与条目使用 ON DELETE CASCADE，条目对曲库来源/文件不设外键。这样全量重扫临时删除/重写曲目，以及用户移除来源，都不会通过级联破坏保存列表。来源/文件可用状态从当前索引解析，轻量标签回退保留失效项；新来源或跨路径修复仍待后续设计。
 
 本轮实际检查旧 v5 曲库迁移逐字段保留，正常沙盒现有 FLAC 列表播放与暂停编辑；独立正常沙盒使用真实副本、可卸载 APFS 磁盘和重启核对离线/重连。详细执行边界、测试数量、用户实际拖动反馈与未验证事项见 [VALIDATION.md](VALIDATION.md)。
+
+## 0.0.23：原生表格行样式核对（2026-11-09，本地预览）
+
+核对本机 AppKit SDK 的 NSTableCellView.h：backgroundStyle 由所在行传递，强调背景下显示内容应采用对比文字颜色。保存列表的显示单元格统一在该样式变化时更新文字/状态标记，保留表格拥有鼠标与选择的边界。当前状态独占固定序号位，避免标题宽度决定标记位置。表头在本机运行中只覆盖 titleRect 没有得到目标缩进，改为保留原生表头背景/交互、定制内部文字绘制，实际截图核对文字起点对齐。运行验证与未覆盖的主题/无障碍矩阵见 [VALIDATION.md](VALIDATION.md)。
+
+音量滑杆下的密集黑线来自带 `step: 0.01` 的系统 Slider 刻度。Apple [Build a SwiftUI app with the new design（WWDC25，15:46）](https://developer.apple.com/videos/play/wwdc2025/323/) 说明指定 step 会自动显示刻度。本轮使用无 step 的连续滑杆，在绑定处量化到整数百分比；正常应用截图确认下方刻度消失。

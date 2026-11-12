@@ -29,11 +29,16 @@ struct PlaylistTable: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
         let table = PlaylistNativeTable()
-        for (id, title, width) in [("number", "", 32.0), ("title", "标题", 260), ("artist", "艺术家", 140), ("album", "专辑", 160)] {
+        for (id, title, width) in [("number", "#", 40.0), ("title", "标题", 260), ("artist", "艺术家", 140), ("album", "专辑", 160)] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title; column.width = width
-            column.minWidth = id == "number" ? 32 : id == "title" ? 160 : 90
-            if id == "number" { column.maxWidth = 48 }
+            column.minWidth = id == "number" ? 40 : id == "title" ? 160 : 90
+            if id == "number" {
+                column.maxWidth = 40
+                column.headerCell.alignment = .center
+            } else {
+                column.headerCell = PlaylistHeaderCell(title, leadingInset: id == "title" ? 42 : 6)
+            }
             table.addTableColumn(column)
         }
         table.rowHeight = 44
@@ -83,36 +88,20 @@ struct PlaylistTable: NSViewRepresentable {
                 initialized = true
             } else if old.currentID != parent.currentID || old.isPlaying != parent.isPlaying {
                 let marked = IndexSet(rows.indices.filter { rows[$0].id == old.currentID || rows[$0].id == parent.currentID })
-                if !marked.isEmpty { table.reloadData(forRowIndexes: marked, columnIndexes: [1]) }
+                if !marked.isEmpty { table.reloadData(forRowIndexes: marked, columnIndexes: [0]) }
             }
         }
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard rows.indices.contains(row), let column = tableColumn?.identifier.rawValue else { return nil }
             let value = rows[row]
-            if column == "title" {
-                let host = PlaylistTitleHost(rootView: PlaylistTitleCell(row: value, current: value.id == parent.currentID, playing: parent.isPlaying))
-                host.toolTip = value.sourceName
-                return host
+            if column == "number" {
+                return PlaylistPositionCell(position: row + 1, current: value.id == parent.currentID, playing: parent.isPlaying)
             }
-            let title = column == "number" ? "\(row + 1)" : column == "artist" ? value.metadata.displayArtist : value.metadata.displayAlbum
-            let field = NSTextField(labelWithString: title)
-            field.lineBreakMode = .byTruncatingTail
-            field.textColor = .secondaryLabelColor
-            field.font = .systemFont(ofSize: column == "number" ? 11 : 13)
-            let cell = NSTableCellView()
-            cell.textField = field
-            field.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(field)
-            NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                field.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-            ])
-            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            if column == "number" { field.alignment = .right }
-            return cell
+            if column == "title" { return PlaylistSongCell(value) }
+            return PlaylistTextCell(column == "artist" ? value.metadata.displayArtist : value.metadata.displayAlbum)
         }
+
         private var selected: Set<String> {
             Set(table?.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil } ?? [])
         }
@@ -209,27 +198,5 @@ private final class PlaylistNativeTable: NSTableView {
         if event.keyCode == 36 || event.keyCode == 76 { activate?() }
         else if [51,117].contains(event.keyCode), event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty { remove?() }
         else { super.keyDown(with: event) }
-    }
-}
-@MainActor
-private final class PlaylistTitleHost: NSHostingView<PlaylistTitleCell> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-private struct PlaylistTitleCell: View {
-    let row: PlaylistRow
-    let current: Bool
-    let playing: Bool
-    var body: some View {
-        HStack(spacing: 8) {
-            AlbumArtwork(data: row.metadata.artwork, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.metadata.displayTitle(for: row.item.track)).lineLimit(1)
-                if let status = row.state.title { Text(status).font(.caption).foregroundStyle(.secondary) }
-            }
-            Spacer(minLength: 4)
-            if current { Image(systemName: playing ? "speaker.wave.2.fill" : "pause.fill").foregroundStyle(Color.accentColor).accessibilityLabel("当前歌曲") }
-        }.foregroundStyle(row.state.canPlay ? .primary : .secondary)
-        .padding(.horizontal, 5).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
     }
 }

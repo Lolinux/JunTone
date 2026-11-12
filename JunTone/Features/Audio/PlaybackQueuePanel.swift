@@ -7,6 +7,7 @@ struct PlaybackQueuePanel: View {
 
     var body: some View {
         let tracks = model.queue.tracks
+        let maximumHeight = min(480, max(260, 88 + CGFloat(tracks.count) * 50 + (model.mode == .shuffle ? 36 : 0)))
         VStack(spacing: 0) {
             HStack {
                 Text("播放队列").font(.headline)
@@ -14,6 +15,7 @@ struct PlaybackQueuePanel: View {
                 Spacer()
                 Button("关闭队列", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("关闭队列")
+                    .keyboardShortcut(.cancelAction)
             }.padding(16)
             if !tracks.isEmpty {
                 HStack {
@@ -37,8 +39,7 @@ struct PlaybackQueuePanel: View {
                     }
                 }
         }
-        .frame(width: 320).frame(maxHeight: .infinity, alignment: .top)
-        .background(.background.secondary)
+        .frame(width: 320).frame(maxHeight: maximumHeight, alignment: .top)
     }
 
 }

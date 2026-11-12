@@ -24,7 +24,7 @@ final class PlaylistTableTests: XCTestCase {
         XCTAssertFalse(model.isWorking)
     }
     private func setup(_ view: PlaylistTable) -> (PlaylistTable.Coordinator, NSTableView, NSScrollView) {
-        let table = NSTableView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        let table = PlaylistRefreshTable(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         for id in ["number","title","artist","album"] { table.addTableColumn(NSTableColumn(identifier: .init(id))) }
         let coordinator = view.makeCoordinator()
         coordinator.table = table; table.dataSource = coordinator; table.delegate = coordinator
@@ -49,6 +49,27 @@ final class PlaylistTableTests: XCTestCase {
         XCTAssertEqual(table.selectedRowIndexes, [1,2])
         XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 0, dropOperation: .above), "Old revision rejected")
     }
+    func testCurrentMarkerRefreshesPositionColumnWithoutLosingOtherSelection() async throws {
+        let (model,list,library) = try await fixture()
+        func view(_ id: String?, playing: Bool) -> PlaylistTable {
+            PlaylistTable(playlist: list, library: library, model: model, currentID: id, isPlaying: playing, play: { _ in }, enqueue: { _ in })
+        }
+        let (coordinator,table,scroll) = setup(view(nil, playing: false))
+        let counter = try XCTUnwrap(table as? PlaylistRefreshTable)
+        let reloads = counter.fullReloads
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        coordinator.update(view(list.items[0].id, playing: true), scroll: scroll)
+        XCTAssertEqual(counter.changedRows.last, [0])
+        XCTAssertEqual(counter.changedColumns.last, [0], "Playback marker belongs to the position column")
+        coordinator.update(view(list.items[0].id, playing: false), scroll: scroll)
+        XCTAssertEqual(counter.changedRows.last, [0])
+        coordinator.update(view(list.items[1].id, playing: true), scroll: scroll)
+        XCTAssertEqual(counter.changedRows.last, [0,1])
+        XCTAssertEqual(counter.changedColumns.last, [0])
+        XCTAssertEqual(counter.fullReloads, reloads)
+        XCTAssertEqual(table.selectedRowIndexes, [2])
+    }
+
     func testLibraryDropInsertsAtGapAndRejectsExternalOrStalePayload() async throws {
         let (model,list,library) = try await fixture()
         let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: { _ in }, enqueue: { _ in })
@@ -170,4 +191,16 @@ private final class PlaylistTestDrag: NSObject, @preconcurrency NSDraggingInfo {
     override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
     func resetSpringLoading() {}
     func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+@MainActor
+private final class PlaylistRefreshTable: NSTableView {
+    var fullReloads = 0
+    var changedRows: [IndexSet] = []
+    var changedColumns: [IndexSet] = []
+    override func reloadData() { fullReloads += 1; super.reloadData() }
+    override func reloadData(forRowIndexes rows: IndexSet, columnIndexes columns: IndexSet) {
+        changedRows.append(rows); changedColumns.append(columns)
+        super.reloadData(forRowIndexes: rows, columnIndexes: columns)
+    }
 }
