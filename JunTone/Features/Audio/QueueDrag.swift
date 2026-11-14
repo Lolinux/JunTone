@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// The drag carries immutable identities, never file URLs or authorization data.
 struct QueueDrag: Codable {
@@ -18,7 +19,10 @@ struct QueueDrag: Codable {
 
 /// A library-to-queue copy, in the displayed selection order.
 struct LibraryQueueDrag: Codable {
-    static let typeIdentifier = "com.juntone.library-queue-tracks"
+    // Also exported by Resources/Info.plist so AppKit pasteboard items can be
+    // recognized by SwiftUI drop destinations through the UTI bridge.
+    static let contentType = UTType(exportedAs: "com.juntone.library-queue-tracks", conformingTo: .json)
+    static var typeIdentifier: String { contentType.identifier }
     let revision: String
     let ids: [String]
 

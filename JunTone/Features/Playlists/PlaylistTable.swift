@@ -49,7 +49,10 @@ struct PlaylistTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = context.coordinator; table.delegate = context.coordinator
-        table.target = context.coordinator; table.doubleAction = #selector(Coordinator.playClicked)
+        // The native callback can use an outdated clickedRow during rapid row
+        // changes. The table commits completed row-local clicks explicitly.
+        table.doubleAction = nil
+        table.activateRow = { [weak coordinator = context.coordinator] row in coordinator?.playRow(row) }
         table.registerForDraggedTypes([PlaylistOrderDrag.type, .init(LibraryQueueDrag.typeIdentifier)])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.setDraggingSourceOperationMask([], forLocal: false)
@@ -70,6 +73,7 @@ struct PlaylistTable: NSViewRepresentable {
         private var parent: PlaylistTable
         private var rows: [PlaylistRow] = []
         private var initialized = false
+        private var preparedDragCount = 0
         init(_ parent: PlaylistTable) { self.parent = parent }
         func update(_ parent: PlaylistTable, scroll: NSScrollView) {
             let old = self.parent
@@ -77,6 +81,7 @@ struct PlaylistTable: NSViewRepresentable {
             self.parent = parent
             guard let table else { return }
             if changed {
+                (table as? PlaylistNativeTable)?.cancelClicks()
                 let selected = Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil })
                 let origin = scroll.contentView.bounds.origin
                 rows = PlaylistRow.rows(parent.playlist, in: parent.library)
@@ -105,13 +110,16 @@ struct PlaylistTable: NSViewRepresentable {
         private var selected: Set<String> {
             Set(table?.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil } ?? [])
         }
-        @objc func playClicked() {
-            guard let row = table?.clickedRow, rows.indices.contains(row), rows[row].state.canPlay else { return }
+        func playRow(_ row: Int) {
+            guard let table, rows.indices.contains(row) else { return }
+            if !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
+            guard rows[row].state.canPlay else { return }
+            AppLog.library.debug("Playlist row activation; row=\(row) selected=\(table.selectedRow)")
             parent.play(rows[row].id)
         }
         func playSelected() {
-            guard let row = table?.selectedRow, rows.indices.contains(row), rows[row].state.canPlay else { return }
-            parent.play(rows[row].id)
+            guard let row = table?.selectedRow else { return }
+            playRow(row)
         }
         func removeSelected() {
             guard !parent.model.isWorking, !selected.isEmpty else { return }
@@ -136,9 +144,20 @@ struct PlaylistTable: NSViewRepresentable {
         }
         @objc private func runItem(_ item: NSMenuItem) { (item.representedObject as? PlaylistMenuAction)?.action() }
 
+        func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+            (tableView as? PlaylistNativeTable)?.cancelClicks()
+            BatchDragPreview.apply(to: session, in: tableView, screenPoint: screenPoint, count: preparedDragCount)
+        }
+        func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            preparedDragCount = 0
+        }
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
             guard rows.indices.contains(row), !parent.model.isWorking else { return nil }
-            let moving = selected.contains(rows[row].id) ? selected : [rows[row].id]
+            let indexes = tableView.selectedRowIndexes
+            let draggingSelection = indexes.contains(row)
+            guard !draggingSelection || indexes.first == row else { return nil }
+            let moving = draggingSelection ? selected : [rows[row].id]
+            preparedDragCount = moving.count
             let drag = PlaylistOrderDrag(playlistID: parent.playlist.id, revision: parent.playlist.revision, order: rows.map(\.id), moving: moving)
             do {
                 let item = NSPasteboardItem()
@@ -189,12 +208,44 @@ private final class PlaylistMenuAction {
     init(_ action: @escaping () -> Void) { self.action = action }
 }
 @MainActor
-private final class PlaylistNativeTable: NSTableView {
+class PlaylistNativeTable: NSTableView {
     var makeMenu: ((Int) -> NSMenu?)?
     var activate: (() -> Void)?
     var remove: (() -> Void)?
-    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?(row(at: convert(event.locationInWindow, from: nil))) }
+    var activateRow: ((Int) -> Void)?
+    private var clicks = PlaylistClickSequence()
+    private var dragged = false
+    func cancelClicks() { clicks.cancel(); dragged = true }
+
+    override func mouseDown(with event: NSEvent) {
+        let clicked = row(at: convert(event.locationInWindow, from: nil))
+        dragged = false
+        #if DEBUG
+        AppLog.library.debug("Playlist mouse begin; row=\(clicked) clicks=\(event.clickCount) selected=\(self.selectedRow)")
+        #endif
+        super.mouseDown(with: event)
+        let release = NSApp.currentEvent
+        let plain = event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty
+        guard !dragged, plain, release?.type == .leftMouseUp, release?.window === window,
+              let release, row(at: convert(release.locationInWindow, from: nil)) == clicked else {
+            clicks.cancel(); return
+        }
+        completedClick(row: clicked, timestamp: event.timestamp, position: convert(event.locationInWindow, from: nil))
+        #if DEBUG
+        AppLog.library.debug("Playlist mouse end; row=\(clicked) clicks=\(event.clickCount) selected=\(self.selectedRow)")
+        #endif
+    }
+    func completedClick(row: Int, timestamp: TimeInterval, position: NSPoint = .zero) {
+        guard row >= 0, row < numberOfRows else { clicks.cancel(); return }
+        if !selectedRowIndexes.contains(row) { selectRowIndexes([row], byExtendingSelection: false) }
+        if clicks.released(row: row, timestamp: timestamp, interval: NSEvent.doubleClickInterval, position: position) { activateRow?(row) }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        cancelClicks()
+        return makeMenu?(row(at: convert(event.locationInWindow, from: nil)))
+    }
     override func keyDown(with event: NSEvent) {
+        cancelClicks()
         if event.keyCode == 36 || event.keyCode == 76 { activate?() }
         else if [51,117].contains(event.keyCode), event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty { remove?() }
         else { super.keyDown(with: event) }

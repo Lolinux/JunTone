@@ -276,3 +276,43 @@ Apple [Sidebars](https://developer.apple.com/design/human-interface-guidelines/s
 核对本机 AppKit SDK 的 NSTableCellView.h：backgroundStyle 由所在行传递，强调背景下显示内容应采用对比文字颜色。保存列表的显示单元格统一在该样式变化时更新文字/状态标记，保留表格拥有鼠标与选择的边界。当前状态独占固定序号位，避免标题宽度决定标记位置。表头在本机运行中只覆盖 titleRect 没有得到目标缩进，改为保留原生表头背景/交互、定制内部文字绘制，实际截图核对文字起点对齐。运行验证与未覆盖的主题/无障碍矩阵见 [VALIDATION.md](VALIDATION.md)。
 
 音量滑杆下的密集黑线来自带 `step: 0.01` 的系统 Slider 刻度。Apple [Build a SwiftUI app with the new design（WWDC25，15:46）](https://developer.apple.com/videos/play/wwdc2025/323/) 说明指定 step 会自动显示刻度。本轮使用无 step 的连续滑杆，在绑定处量化到整数百分比；正常应用截图确认下方刻度消失。
+
+## 0.0.25：本地歌词边界（2026-11-12）
+
+[OpenLyrics 项目说明](https://github.com/jacquesh/foo_openlyrics) 将本地文件、音频标签与在线来源作为不同获取方式；本项目借鉴来源/显示分离思路，不复制该组件代码或引入其运行依赖。本轮只实现三种本地定位方式，内嵌和在线留待后续。
+
+依据 Apple [onScrollPhaseChange](https://developer.apple.com/documentation/swiftui/view/onscrollphasechange(_:))，用用户交互滚动阶段暂停自动跟随，程序滚动使用自己的动画阶段；实际手动滚动与“回到当前行”通过正常沙盒 GUI 核对。LRC 支持范围由本项目测试明确，未宣称覆盖所有方言/增强格式。
+
+## 0.0.26：AVFoundation 内嵌歌词读取（2026-11-12）
+
+Apple [AVAsset 的异步 lyrics 属性](https://developer.apple.com/documentation/avfoundation/avpartialasyncproperty/lyrics) 与 metadata 支持按需加载文本。FLAC 的 Vorbis comment 通过 metadata 的字符串 key 识别，LYRICS 等文本字段与 LYRICIST 明确区分；同时保留系统 iTunes/ID3 文本歌词标识和 asset lyrics 属性入口，不宣称其他容器和二进制 SYLT 已实测。生成 FLAC 的系统 API 回归与正常沙盒《I Do》/《圣徒》的实际读取分别记录，未引入或复制第三方解析实现。
+
+
+## AppKit 曲库拖动到 SwiftUI 侧栏的类型桥接（2026-11-12）
+
+- Apple [NSTableViewDataSource.tableView(_:pasteboardWriterForRow:)](https://developer.apple.com/documentation/appkit/nstableviewdatasource/tableview(_:pasteboardwriterforrow:)) 说明数据源通过 NSPasteboardWriting 提供行拖动载荷；[SwiftUI.onDrop(of:isTargeted:perform:)](https://developer.apple.com/documentation/swiftui/view/ondrop(of:istargeted:perform:)-982eu) 按声明的 UTI 过滤接收 NSItemProvider。两端应共享有效类型。
+- 本机正常应用 0.0.27 没有 UTExportedTypeDeclarations；独立进程查询 `UTType("com.juntone.library-queue-tracks")` 为 nil。0.0.28 在生成应用 Info 中合并 JSON 从属类型声明，启动正常应用后相同查询存在且从属于 public.json。此为系统类型识别证据，不单独当作实际拖放成功。
+- 新回归测试读取真实测试宿主 Bundle Info，检查导出标识、从属声明与代码类型一致，防止类型仅在代码中构造却未进入应用声明。载荷/版本保护继续由既有测试覆盖。
+
+
+## 原生批量拖动的重复工作（2026-11-12）
+
+Apple [pasteboardWriterForRow](https://developer.apple.com/documentation/appkit/nstableviewdatasource/tableview(_:pasteboardwriterforrow:)) 允许返回 nil 排除某一原生拖动项；[NSDraggingSession.enumerateDraggingItems](https://developer.apple.com/documentation/appkit/nsdraggingsession/enumeratedraggingitems(options:for:classes:searchoptions:using:)) 允许替换拖动项预览。本机 SDK 头文件同时确认回调中的图像坐标属于传入的 view。
+
+新回归测试先在 0.0.28 源码上运行并按预期失败：188 条测试行含 1 条离线，产生 187 个 writer，载荷总计 615,043 字节，回调段单次 42.352ms。0.0.29 同一测试生成 1 个 writer、3,289 字节；首次修改运行的回调段为 0.267ms。一万条测试行生成 1 个 writer、188,905 字节，回调段约 6.455ms。测试是同机 Debug 的程序化 AppKit 回调采样，不包含真实拖动渲染或落点耗时，无统计置信区间，不宣传为端到端倍率。最终完整测试的运行结果另存验收记录。
+
+
+## 多选后单击的实际等待区间（2026-11-12）
+
+正常 0.0.29 曲库 188 首，在真实鼠标点击路径记录 native mouseDown 开始/结束、selectionDidChange 发布与 representable update。一次 mouseDown 约 57ms 后返回，仍为 188 首；再过约 753ms 才发布 1 首，发布约 0.037ms、更新约 0.151ms。只读列对照仍约 601ms 后收拢，发布约 0.044ms、更新约 0.157ms，故未把列编辑状态当作修复。
+
+0.0.30 相同鼠标路径在 mouseDown 约 50.021ms 的处理区间内已发布 1 首（发布约 0.107ms），处理返回时为单选。这里包含工具按住鼠标的时长，不将 50ms 全部当作计算时间，也不将它作统计性能保证。单击后没有此前松手后的约 600–750ms 额外等待；用户人工确认立即收拢。
+
+时间基准使用 Apple [NSEvent.timestamp](https://developer.apple.com/documentation/appkit/nsevent/timestamp) 与系统运行时间；双击判断读取 [NSEvent.doubleClickInterval](https://developer.apple.com/documentation/appkit/nsevent/doubleclickinterval)，不修改系统设置。选择更新使用公开的 [selectRowIndexes(_:byExtendingSelection:)](https://developer.apple.com/documentation/appkit/nstableview/selectrowindexes(_:byextendingselection:))。原生后续识别的内部具体实现没有依赖私有 API，也不声称已测得所有主题/系统版本的行为。
+
+
+## 保存列表 A→B→B 的选择/激活分离（2026-11-12）
+
+旧保存列表使用 NSTableView.doubleAction 与 clickedRow；此入口没有提交相应选择。先增加“旧选中 A、激活目标 B”的回归用例，旧代码确实能启动 B 却仍选 A，目标选择的两项断言失败。这个已验证的源码缺口与用户的完整事件故障区分：本轮初次实际操作见到 B 选中而旧曲继续，后续两次诊断操作正常，没有得到完整失败事件序列，因此没有据猜测归因系统窗口点击计数。
+
+新保存列表独立按行/邻近坐标和 [NSEvent.doubleClickInterval](https://developer.apple.com/documentation/appkit/nsevent/doubleclickinterval) 判定完成的两次点击；使用实际捕获的行号激活，不以 clickedRow 或 selectedRow 猜测用户目标。相邻位置检查阻止同一行不同列的两次快速单击误播放；第一击跨行时清空旧配对。没有更改系统双击速度、重投事件或引入等待计时器。

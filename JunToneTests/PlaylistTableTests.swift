@@ -49,6 +49,27 @@ final class PlaylistTableTests: XCTestCase {
         XCTAssertEqual(table.selectedRowIndexes, [1,2])
         XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 0, dropOperation: .above), "Old revision rejected")
     }
+    func testBulkReorderCarriesOneCompletePayloadAndPreservesNoncontiguousSelection() async throws {
+        let (model,list,library) = try await fixture()
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: { _ in XCTFail("Dragging must not play") }, enqueue: { _ in })
+        let (coordinator,table,scroll) = setup(view)
+        table.selectRowIndexes([0,2], byExtendingSelection: false)
+        let writers = list.items.indices.compactMap { row -> NSPasteboardItem? in
+            guard table.selectedRowIndexes.contains(row) else { return nil }
+            return coordinator.tableView(table, pasteboardWriterForRow: row) as? NSPasteboardItem
+        }
+        XCTAssertEqual(writers.count, 1)
+        let payload = try XCTUnwrap(writers.first?.data(forType: PlaylistOrderDrag.type))
+        let drag = try JSONDecoder().decode(PlaylistOrderDrag.self, from: payload)
+        XCTAssertEqual(drag.moving, [list.items[0].id,list.items[2].id])
+        XCTAssertEqual(drag.order, list.items.map(\.id))
+        XCTAssertEqual(drag.reordered(list, to: 3), [list.items[1].id,list.items[0].id,list.items[2].id])
+        XCTAssertEqual(table.selectedRowIndexes, [0,2])
+        table.selectRowIndexes(IndexSet(list.items.indices), byExtendingSelection: false)
+        XCTAssertEqual(list.items.indices.compactMap { coordinator.tableView(table, pasteboardWriterForRow: $0) }.count, 1)
+        withExtendedLifetime(scroll) {}
+    }
+
     func testCurrentMarkerRefreshesPositionColumnWithoutLosingOtherSelection() async throws {
         let (model,list,library) = try await fixture()
         func view(_ id: String?, playing: Bool) -> PlaylistTable {
@@ -88,6 +109,53 @@ final class PlaylistTableTests: XCTestCase {
         coordinator.update(PlaylistTable(playlist: saved, library: changed, model: model, currentID: nil, isPlaying: false, play: { _ in }, enqueue: { _ in }), scroll: scroll)
         XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 0, dropOperation: .above))
     }
+    func testActivationCommitsClickedTargetBeforeStartingPlayback() async throws {
+        let (model,list,library) = try await fixture()
+        weak var actionTable: NSTableView?
+        var started: [String] = [], selectedAtStart = IndexSet()
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: {
+            started.append($0); selectedAtStart = actionTable?.selectedRowIndexes ?? []
+        }, enqueue: { _ in })
+        let (coordinator,table,scroll) = setup(view)
+        actionTable = table
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        let native = try XCTUnwrap(table as? PlaylistRefreshTable)
+        native.clicked = -1 // neither a stale selectedRow nor clickedRow may choose the target
+        coordinator.playRow(1)
+        XCTAssertEqual(started, [list.items[1].id])
+        XCTAssertEqual(selectedAtStart, [1], "An activation of B must commit B even if native selection still points at A")
+        XCTAssertEqual(table.selectedRowIndexes, [1])
+        withExtendedLifetime(scroll) {}
+    }
+
+    func testAThenDoubleBStartsOnlyBAndCommitsItsSelectionWithStaleNativeContext() async throws {
+        let (model,list,library) = try await fixture()
+        var starts: [String] = [], selectionAtStart = IndexSet()
+        weak var actionTable: NSTableView?
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: {
+            starts.append($0); selectionAtStart = actionTable?.selectedRowIndexes ?? []
+        }, enqueue: { _ in XCTFail("No automatic enqueue") })
+        let (coordinator,table,scroll) = setup(view)
+        let native = try XCTUnwrap(table as? PlaylistRefreshTable)
+        actionTable = table; native.activateRow = { coordinator.playRow($0) }
+        native.clicked = -1
+        native.selectRowIndexes([0], byExtendingSelection: false)
+        native.completedClick(row: 0, timestamp: 10)
+        XCTAssertTrue(starts.isEmpty)
+        native.completedClick(row: 1, timestamp: 10.1)
+        XCTAssertTrue(starts.isEmpty, "A then B is two selections, not a double-click")
+        XCTAssertEqual(native.selectedRowIndexes, [1])
+        native.completedClick(row: 1, timestamp: 10.2)
+        XCTAssertEqual(starts, [list.items[1].id])
+        XCTAssertEqual(selectionAtStart, [1])
+        native.completedClick(row: 1, timestamp: 10.3)
+        XCTAssertEqual(starts.count, 1, "A third click must not duplicate playback activation")
+        native.cancelClicks()
+        native.completedClick(row: 1, timestamp: 10.35)
+        XCTAssertEqual(starts.count, 1, "A drag/menu/key/data boundary resets the pair")
+        withExtendedLifetime(scroll) {}
+    }
+
     func testSelectionDoesNotPlayReturnUsesSelectedStartAndRemoveOnlyEditsSavedList() async throws {
         let (model,list,library) = try await fixture()
         let playback = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
@@ -194,7 +262,9 @@ private final class PlaylistTestDrag: NSObject, @preconcurrency NSDraggingInfo {
 }
 
 @MainActor
-private final class PlaylistRefreshTable: NSTableView {
+private final class PlaylistRefreshTable: PlaylistNativeTable {
+    var clicked = -1
+    override var clickedRow: Int { clicked }
     var fullReloads = 0
     var changedRows: [IndexSet] = []
     var changedColumns: [IndexSet] = []

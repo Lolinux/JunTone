@@ -8,6 +8,7 @@ struct PlaylistSidebar: View {
     let create: () -> Void
     let rename: (SavedPlaylist) -> Void
     let delete: (SavedPlaylist) -> Void
+    @State private var targetedPlaylist: String?
 
     var body: some View {
         List(selection: $selection) {
@@ -23,7 +24,11 @@ struct PlaylistSidebar: View {
                             Button("重命名…") { rename(playlist) }.disabled(workspace.playlists.isWorking)
                             Button("删除播放列表…", role: .destructive) { delete(playlist) }.disabled(workspace.playlists.isWorking)
                         }
-                        .onDrop(of: [LibraryQueueDrag.typeIdentifier], isTargeted: nil) { providers in
+                        .listRowBackground(targetedPlaylist == playlist.id ? Color.accentColor.opacity(0.16) : nil)
+                        .onDrop(of: [LibraryQueueDrag.contentType], isTargeted: Binding(get: { targetedPlaylist == playlist.id }, set: { hovering in
+                            if hovering { targetedPlaylist = playlist.id }
+                            else if targetedPlaylist == playlist.id { targetedPlaylist = nil }
+                        })) { providers in
                             PlaylistLibraryDrop.receive(providers, into: playlist, model: workspace.playlists) { workspace.library.library }
                         }
                 }
@@ -97,6 +102,7 @@ enum PlaylistLibraryDrop {
 
     static func receive(_ providers: [NSItemProvider], into playlist: SavedPlaylist, model: PlaylistModel,
                         library: @escaping @MainActor () -> MusicLibrarySnapshot) -> Bool {
+        AppLog.library.debug("Playlist drop received; providers=\(providers.count)")
         guard !providers.isEmpty, !model.isWorking else { return false }
         Task {
             do {

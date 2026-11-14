@@ -1,6 +1,6 @@
 import Foundation
 
-struct LibraryTableRow: Identifiable {
+struct LibraryTableRow: Identifiable, Equatable {
     let track: LibraryTrack
     let metadata: TrackMetadata
     let source: String

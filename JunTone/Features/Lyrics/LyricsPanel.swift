@@ -1,0 +1,143 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LyricsPanel: View {
+    let model: LyricsModel
+    let playback: PlaybackModel
+    let close: () -> Void
+    @State private var isChoosing = false
+    @State private var picker: PickerTarget = .folder
+    @State private var followsPlayback = true
+    private enum PickerTarget { case folder, file(String) }
+    private var active: Int? { model.result.document?.activeIndex(at: playback.snapshot.position) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("歌词").font(.headline)
+                    if let request = model.request { Text(request.title).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer()
+                options
+                Button("关闭歌词", systemImage: "xmark", action: close)
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("关闭歌词").keyboardShortcut(.cancelAction)
+            }.padding(16)
+            Divider()
+            if model.isLoading {
+                VStack(spacing: 10) { ProgressView(); Text("正在查找歌词…").foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let document = model.result.document { lines(document) }
+            else if !model.result.candidates.isEmpty { candidates }
+            else { emptyState }
+            if let error = model.result.error {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            }
+            if let source = model.result.source {
+                Divider()
+                HStack {
+                    Text(source + (model.result.document?.isTimed == false ? " · 无时间轴" : ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if !followsPlayback && active != nil {
+                        Button("回到当前行", systemImage: "location.fill") { followsPlayback = true }
+                            .font(.caption).buttonStyle(.borderless)
+                    }
+                }.padding(12)
+            }
+        }
+        .frame(width: 360).frame(maxHeight: .infinity)
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: pickerIsFolder ? [.folder] : [UTType(filenameExtension: "lrc") ?? .data]) { result in
+            switch result {
+            case .success(let url):
+                switch picker {
+                case .folder: model.perform(.folder(url))
+                case .file(let id): model.perform(.associate(id, url))
+                }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { model.reportImportError() }
+            }
+        }
+        .onChange(of: model.documentRevision) { followsPlayback = true }
+    }
+
+    private var candidates: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("找到多个版本").font(.headline)
+            Text("选择与这首歌曲对应的歌词，下次会自动使用。").font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(model.result.candidates) { candidate in
+                        Button {
+                            if let request = model.request { model.perform(.candidate(request.track.id, candidate.relativePath)) }
+                        } label: {
+                            Label(candidate.relativePath, systemImage: "doc.text")
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                        }.buttonStyle(.bordered).lineLimit(3)
+                    }
+                }
+            }
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "text.alignleft").font(.system(size: 28)).foregroundStyle(.tertiary)
+            Text(model.request == nil ? "选择歌曲，查看歌词" : model.result.error == nil ? "暂无歌词" : "歌词暂不可用").font(.headline)
+            if model.request != nil {
+                Text("自动读取歌曲旁的同名 LRC，也可选择歌词文件或设置歌词文件夹。")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("选择歌词…") { chooseFile() }
+            } else { Button("设置歌词文件夹…") { picker = .folder; isChoosing = true } }
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private var pickerIsFolder: Bool { if case .folder = picker { true } else { false } }
+    private func chooseFile() {
+        guard let request = model.request else { return }
+        picker = .file(request.track.id); isChoosing = true
+    }
+    private var options: some View {
+        Menu {
+            Button("选择歌词文件…") { chooseFile() }.disabled(model.request == nil)
+            if model.result.hasManual, let request = model.request {
+                Button("移除歌词关联") { model.perform(.clearAssociation(request.track.id)) }
+            }
+            Divider()
+            if let name = model.result.folderName { Text("歌词文件夹：\(name)") }
+            Button(model.result.folderName == nil ? "设置歌词文件夹…" : "更换或重新授权歌词文件夹…") { picker = .folder; isChoosing = true }
+            if model.result.folderName != nil { Button("移除歌词文件夹") { model.perform(.folder(nil)) } }
+            Divider()
+            Button("重新查找歌词") { model.perform(.refresh) }
+        } label: { Label("歌词选项", systemImage: "ellipsis").labelStyle(.iconOnly) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("歌词选项").disabled(model.isLoading)
+    }
+    private func lines(_ document: LyricsDocument) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(document.lines) { line in
+                        Button {
+                            if let time = line.time { playback.seek(to: time) }
+                        } label: {
+                            Text(line.text.isEmpty ? " " : line.text)
+                                .font(.system(size: 17, weight: active == line.id ? .semibold : .regular))
+                                .foregroundStyle(active == line.id ? Color.accentColor : Color.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(line.time == nil || !playback.canSeek)
+                        .accessibilityLabel(line.text.isEmpty ? "间奏" : line.text)
+                        .accessibilityValue(active == line.id ? "当前歌词" : "")
+                        .help(line.time.map { "跳转到 \(PlaybackControls.time($0))" } ?? "无时间轴歌词").id(line.id)
+                    }
+                }.padding(24)
+            }
+            .onScrollPhaseChange { _, phase in if phase == .interacting { followsPlayback = false } }
+            .onChange(of: active, initial: true) {
+                if followsPlayback, let active { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(active, anchor: .center) } }
+            }
+            .onChange(of: followsPlayback) {
+                if followsPlayback, let active { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(active, anchor: .center) } }
+            }
+        }
+    }
+}

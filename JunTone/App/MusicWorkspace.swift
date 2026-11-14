@@ -11,8 +11,10 @@ final class MusicWorkspace {
     let library: MusicLibraryModel
     let playback: PlaybackModel
     let playlists: PlaylistModel
+    let lyrics: LyricsModel
     var pendingFolderAdd = false
     var isQueueVisible = false
+    var isLyricsVisible = false
     @ObservationIgnored private var observers: [AnyCancellable] = []
 
     init() {
@@ -27,6 +29,7 @@ final class MusicWorkspace {
         self.index = index; self.metadata = metadata
         self.playback = playback; self.library = library
         self.playlists = PlaylistModel(store: index)
+        self.lyrics = LyricsModel()
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.publisher(for: name).sink { [weak library] _ in
                 Task { @MainActor in library?.restoreIfNeeded(); library?.checkAvailability() }

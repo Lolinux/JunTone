@@ -31,6 +31,12 @@ struct WelcomeView: View {
     private var visibleTracks: [LibraryTrack] { activeSearch.results.filter { selectedSource == nil || $0.sourceID == selectedSource } }
     private var sourceTracks: [LibraryTrack] { library.library.tracks.filter { library.library.excludedIDs.contains($0.id) == showExcluded && (selectedSource == nil || $0.sourceID == selectedSource) } }
     private var unavailableCount: Int { library.folders.filter { !$0.state.canPlay }.count }
+    private var lyricsRequest: LyricsRequest? {
+        guard let track = playback.selectedTrack else { return nil }
+        let tags = library.library.metadata[track.id] ?? TrackMetadata()
+        return LyricsRequest(track: track, title: tags.displayTitle(for: track), artist: tags.artist,
+                             musicBookmark: track.sourceID.flatMap { library.playbackBookmarks[$0] })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,7 +55,14 @@ struct WelcomeView: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     Group {
-                        if workspace.isQueueVisible {
+                        if workspace.isLyricsVisible {
+                            LyricsPanel(model: workspace.lyrics, playback: playback) { workspace.isLyricsVisible = false }
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)) }
+                                .shadow(color: .black.opacity(0.15), radius: 14, y: 5).padding(12)
+                                .transition(.opacity)
+                        } else if workspace.isQueueVisible {
                             PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
                                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                                 .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -62,7 +75,7 @@ struct WelcomeView: View {
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
-            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() })
+            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() }, isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() })
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
@@ -116,7 +129,12 @@ struct WelcomeView: View {
             Text("原文件不会删除，更新曲库后也不会重新加入。可在“已排除的歌曲”中恢复。")
         }
         .onChange(of: playback.errorMessage) { if playback.errorMessage != nil { library.checkAvailability() } }
-        .onExitCommand { workspace.isQueueVisible = false }
+        .onChange(of: lyricsRequest) { if workspace.isLyricsVisible { workspace.lyrics.configure(lyricsRequest) } }
+        .onChange(of: workspace.isLyricsVisible) {
+            if workspace.isLyricsVisible { workspace.isQueueVisible = false; workspace.lyrics.configure(lyricsRequest) }
+        }
+        .onChange(of: workspace.isQueueVisible) { if workspace.isQueueVisible { workspace.isLyricsVisible = false } }
+        .onExitCommand { workspace.isQueueVisible = false; workspace.isLyricsVisible = false }
     }
 
     private var libraryPane: some View {

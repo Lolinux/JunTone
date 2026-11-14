@@ -133,6 +133,16 @@ macOS 27 使用可抛错的 connectNode/playAudio；26 使用原连接/播放接
 
 这些是逻辑模块，不要求分别建 Package，也不预建空 Manager。
 
+### 0.0.25 本地歌词实现
+
+`LyricsDocument` 负责有界解码、基础 LRC 解析和二分定位；`LyricsFileIndex` 只缓存独立目录文件名并提供确定性的候选，重复版本交给用户选择。`LocalLyricsService` actor 处理只读授权、来源优先级、按需文件读取和独立 `Lyrics.json` 的原子保存；修改成功提交后才发布设置，损坏设置/保存失败不覆盖原状态。单曲关联保存文件书签，以来源 ID + 相对路径作为歌曲键，移除独立目录不删已选关联。
+
+`LyricsModel` 通过请求身份与 generation 取消/隔离过期结果；请求只包含当前歌曲、标题/艺术家与来源书签，不包含每 200ms 变化的时间。`LyricsPanel` 直接读 PlaybackModel.snapshot.position 定位、高亮和滚动，点击行调用既有 seek；没有独立计时器、网络访问或 UI 内文件读取。目录枚举和解析检查取消并限制输入大小，scope 在读取、错误和取消路径中成对释放。歌词面板按需打开，与悬浮当前队列互斥，保持中央列宽；手动滚动暂停跟随，可主动恢复。
+
+`LyricsServing` 是应用内测试/来源边界，不是动态插件 API。后续在线来源可以复用文档与显示层；在线适配器、插件发现或代码加载仍未实现。SQLite 仍为 v6，无数据库迁移或额外权限。
+
+0.0.26 新增 `EmbeddedLyricsReading` / `NativeEmbeddedLyricsReader`：LocalLyricsService 仅在三个外部来源都无匹配时，通过既有 PlaybackFileAccess 取得只读 ScopedAudioFile，再异步读取 AVAsset 元数据/lyrics 文本。整个异步读取期间保留 lease，结束/异常后释放；取消时取消 asset loading，返回前再次检查取消，原 LyricsModel generation 仍拒绝迟到结果。同一音频的多个文本字段优先采用带时间轴的有效文档，纯文本作为次选，排除 LYRICIST。复用既有解析、上限、显示与点击跳转，不在曲库扫描时批量预读歌词，也不生成 sidecar。
+
 ## 后续数据与执行流程
 
 1. 用户选目录 → 获取 security-scoped URL → 保存持久化书签。
@@ -172,7 +182,7 @@ UI 状态更新在 MainActor；扫描和数据库访问使用各自隔离域。�
 
 `PlaylistRow` 在当前曲库快照上解析最新标签/封面及可用性，缺失时使用保存的标签。离线/失权/排除/暂缺/来源移除分别显示，不擅自删除引用。书签仍只由原来源管理。重新连接或同来源重新授权可恢复；新来源 ID、文件改名/移动的自动匹配尚未实现。
 
-主窗口 NavigationSplitView 的系统侧栏管理音乐库与列表。曲库仍用 SwiftUI Table；保存列表用小范围 NSTableView 适配以保持手动顺序、原生多选、双击/Return、Delete 和行间拖放。行只展示内容，事件交给表格；列宽可缩放并提供横向滚动。拖动载荷只有业务身份/版本，曲库 copy 复用既有应用内载荷，内部 move 核对列表 ID/revision/原顺序；迟到落点不得改写其他列表或新版本。侧栏接收异步载荷后再次检查当前曲库与目标版本。
+主窗口 NavigationSplitView 的系统侧栏管理音乐库与列表。0.0.27 起曲库与保存列表均用小范围 NSTableView 适配以保持手动顺序、原生多选、双击/Return、Delete 和行间拖放。行只展示内容，事件交给表格；列宽可缩放并提供横向滚动。拖动载荷只有业务身份/版本，曲库 copy 复用既有应用内载荷，内部 move 核对列表 ID/revision/原顺序；迟到落点不得改写其他列表或新版本。侧栏接收异步载荷后再次检查当前曲库与目标版本。
 
 激活列表歌曲时，按列表顺序选择全部可用歌曲并从目标项开始，交给既有 PlaybackModel 与四种模式；不可用项不入新队列。列表编辑/删除不更新已生成队列，队列编辑不保存回列表；曲库排除与来源失效仍按原规则协调当前播放。重启只恢复保存列表，不恢复队列/曲目/进度或自动播放。
 
@@ -187,3 +197,29 @@ WelcomeView 在 NavigationSplitView 的 detail 上使用 topTrailing overlay，�
 序号列固定宽度，当前歌曲用播放/暂停图标替代数字，避免标记随标题列宽漂到艺术家列旁。切换当前歌曲或播放状态只 reload 序号列的旧/新行，不重建其他单元格或清选择；数据/顺序变化仍按原快照更新。
 
 `PlaylistTableCells` 集中原生表头、序号/状态、封面标题及次要文字单元格。表头按各文字内容的左边距绘制，标题保留封面宽度/间距；所有行垂直居中，长文本截断。NSTableCellView 的 backgroundStyle 控制选中态文字与标记颜色，行内视图不处理鼠标，选择/双击/拖放继续由表格负责。缓存标签、可用性、歌曲引用和数据库未变。
+
+
+## 音乐库选择与激活（0.0.27，本地修复）
+
+`MusicLibraryTable` 保留既有 SwiftUI 参数、选择/排序绑定和多选提示；`MusicLibraryNativeTable` 管理原生表格事件，`MusicLibraryTableCells` 管理可复用单元格。双击直接读取 AppKit clickedRow，先同步选择再调用播放；多选内双击从实际点击项开始，保持所选队列的显示顺序。单击不调用音频、队列或保存列表用例。原生选择写入尚未被 SwiftUI 确认时，忽略同一旧值的回传，避免播放更新恢复旧选择；确认后的主动外部选择仍生效。
+
+仅行数据变化才完整 reload；播放曲目/状态变化直接更新旧、新可见行的标记，不重建封面、行或选择。可复用标题单元格只在图片数据变化时解码封面。列排序映射回既有 KeyPathComparator 和稳定全局排序；拖动继续使用带曲库 revision 的 LibraryQueueDrag，不包含路径或音乐内容。保存列表与队列的模型、持久化和音频后端不变。
+
+
+## 批量拖动的单项承载（0.0.29）
+
+曲库源与保存列表调序源对首个选中行提供唯一 writer，载荷一次包含完整选择，其余选中行返回 nil，原生选择本身不收缩。曲库按可用性过滤 ID，调序则保留不可用引用。Shared/BatchDragPreview 为多首提供固定大小数量卡片并按鼠标屏幕位置转换坐标，避免首项在可视区外导致预览漂移；单首保留系统预览。当前队列与保存列表落点仍按现有身份/revision 规则解析，不改变实际添加/移动顺序。
+
+
+## 曲库多选点击的释放处理（0.0.30）
+
+LibraryClickSelection 是不依赖 AppKit 的点击状态值：第一击保留原 IndexSet，匹配同一行释放时返回单选；真实拖动开始即清空，避免破坏整批载荷。系统双击间隔内的同一行第二击可返回原批量，由 LibraryNativeTable 在调用原生 mouseDown 前恢复，随后 doubleAction 继续使用实际点击项。无事件重投、系统偏好修改或新增延时。
+
+原生表格仅在真实左键 mouse-up 与释放行匹配时应用即时单选，Binding 发布沿用原协调器。键盘、菜单、外部程序选择和数据变化取消旧快照；数据变化也防止旧行索引映射到其他歌曲。单击与拖动仍不调用播放或持久化用例。日志计时仅编译到 Debug，内容限数量与时间。
+
+
+## 保存列表的显式双击激活（0.0.31）
+
+PlaylistNativeTable 把一对完成的普通左键点击交给无 AppKit 依赖的 PlaylistClickSequence；仅同一有效行、相邻位置、系统双击间隔内返回激活，触发后清空该对。表格仍调用原生 mouseDown，以保持选择与拖动；捕获 mouse-down 的行，核对同一行实际 mouse-up，拖动或边界变化取消序列。旧 NSTableView.doubleAction 不再并行启用，避免一个物理双击播放两次。
+
+完成点击先把原生遗漏的目标加入选择，再经 activateRow→Coordinator.playRow 明确传入目标，确保选择反馈早于播放。Return 调用同一入口；右键菜单保留原先已捕获的歌曲集合。列表或曲库数据变化清空旧点击，防止旧索引跨版本映射。此次没有共享或改写曲库的 LibraryClickSelection 策略。

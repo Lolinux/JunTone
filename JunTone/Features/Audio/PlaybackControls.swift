@@ -5,6 +5,8 @@ struct PlaybackControls: View {
     var metadata = TrackMetadata()
     var isQueueVisible = false
     var toggleQueue: (() -> Void)?
+    var isLyricsVisible = false
+    var toggleLyrics: (() -> Void)?
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
 
@@ -31,6 +33,14 @@ struct PlaybackControls: View {
                         .accessibilityLabel("播放队列").accessibilityValue(isQueueVisible ? "已展开" : "已收起")
                     }
                     PlaybackVolumeControl(model: model)
+                    if let toggleLyrics {
+                        Button(action: toggleLyrics) {
+                            Image(systemName: "quote.bubble").font(.system(size: 16))
+                                .frame(width: 32, height: 32)
+                                .foregroundStyle(isLyricsVisible ? Color.accentColor : Color.primary)
+                        }.buttonStyle(.borderless).help(isLyricsVisible ? "隐藏歌词" : "显示歌词")
+                            .accessibilityLabel("歌词").accessibilityValue(isLyricsVisible ? "已展开" : "已收起")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
