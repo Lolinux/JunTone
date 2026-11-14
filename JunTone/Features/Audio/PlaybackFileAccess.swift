@@ -59,11 +59,12 @@ actor PlaybackFileAccess: PlaybackFileProviding {
 }
 
 enum PlaybackError: LocalizedError, Equatable {
-    case accessDenied, fileUnavailable, cannotDecode, cannotPlay, invalidSeek
+    case accessDenied, sourceUnavailable, fileUnavailable, cannotDecode, cannotPlay, invalidSeek
 
     var errorDescription: String? {
         switch self {
         case .accessDenied: LibraryFolderError.authorizationInvalid.localizedDescription
+        case .sourceUnavailable: "歌曲来源暂不可用，请检查音乐文件夹的连接或授权。"
         case .fileUnavailable: "歌曲文件不存在或无法读取，请重新扫描音乐目录。"
         case .cannotDecode: "无法读取这首歌曲，文件可能已损坏或编码不受支持。"
         case .cannotPlay: "无法开始播放，请检查音频输出设备后重试。"

@@ -136,6 +136,45 @@ final class PlaybackSessionModelTests: XCTestCase {
         XCTAssertTrue(model.queue.tracks.isEmpty); XCTAssertNil(model.selectedTrack)
         XCTAssertEqual(model.snapshot.position, 0)
     }
+    func testNaturalCompletionBeforeOfflineRestoredItemKeepsActualCurrentTrack() async throws {
+        let offline = LibraryTrack(relativePath: "offline.flac", sourceID: "offline")
+        var library = sessionLibrary()
+        library.tracks.append(offline)
+        library.folders.append(MusicFolder(id: "offline", name: "Offline", bookmark: Data([2]), revision: "two",
+                                          location: "/offline", state: .offline, trackCount: 1))
+        let tracks = [sessionTracks()[0], offline, sessionTracks()[1]]
+        let saved = PlaybackSession(tracks: tracks, currentID: tracks[0].id, position: 0, duration: 120)
+        let engine = ModelTestEngine(), model = PlaybackModel(engine: engine, files: SessionFileSpy())
+        XCTAssertTrue(model.restoreSession(saved, in: library))
+        model.togglePlayback(); try await settle(model)
+        await engine.complete()
+        let end = ContinuousClock.now + .seconds(2)
+        while model.snapshot.state != .ended && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(model.snapshot.state, .ended)
+        XCTAssertEqual(model.selectedTrack, tracks[0], "No audio was loaded for the offline item")
+        XCTAssertEqual(model.sessionCheckpoint.currentID, tracks[0].id)
+        XCTAssertEqual(model.queue.tracks, tracks)
+        XCTAssertEqual(model.errorMessage, PlaybackError.sourceUnavailable.localizedDescription)
+        let plays = await engine.plays; XCTAssertEqual(plays, 1)
+        model.reset(); try await settle(model)
+    }
+    func testStopDuringRestoredAudioLoadingStopsEngineAndPreventsLatePlayback() async throws {
+        let engine = ModelTestEngine(delayLoad: true), model = PlaybackModel(engine: engine, files: SessionFileSpy())
+        _ = model.restoreSession(sessionFixture(), in: sessionLibrary())
+        model.togglePlayback(); await engine.waitForLoad()
+        XCTAssertTrue(model.isLoading)
+        model.stop(); try await settle(model)
+        let stops = await engine.stops
+        XCTAssertEqual(stops, 1, "A load in flight must issue an engine stop")
+        await engine.finishLoad()
+        try await Task.sleep(for: .milliseconds(50))
+        let plays = await engine.plays
+        XCTAssertEqual(plays, 0); XCTAssertEqual(model.snapshot.state, .stopped)
+        XCTAssertEqual(model.snapshot.position, 0)
+        model.togglePlayback(); try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .playing); XCTAssertEqual(model.snapshot.position, 0)
+        model.reset(); try await settle(model)
+    }
     func testStopBeforeFirstResumeKeepsDeferredAudioAndCanPlayFromStart() async throws {
         let files = SessionFileSpy(), model = PlaybackModel(engine: ModelTestEngine(), files: files)
         _ = model.restoreSession(sessionFixture(), in: sessionLibrary())

@@ -18,6 +18,7 @@ struct MusicLibraryTable: View {
     let playlists: [SavedPlaylist]
     let playlistWorking: Bool
     let addToPlaylist: (String, Set<String>) -> Void
+    var isPreparing = false
 
     var body: some View {
         MusicLibraryNativeTable(parent: self)

@@ -16,7 +16,8 @@ struct WelcomeView: View {
     @State private var showExcluded = false
     @State private var showSourceColumn = false
     @State private var pendingExclusion: [LibraryTrack] = []
-    @State private var rows: [LibraryTableRow] = []
+    @State private var rowModel = LibraryRowsModel()
+    private var rows: [LibraryTableRow] { rowModel.rows }
     @Environment(\.openWindow) private var openWindow
     @FocusState private var isSearchFocused: Bool
 
@@ -114,6 +115,7 @@ struct WelcomeView: View {
         .alert("播放列表操作未完成", isPresented: Binding(get: { workspace.playlists.errorMessage != nil }, set: { if !$0 { workspace.playlists.clearError() } })) {
             Button("好") { workspace.playlists.clearError() }
         } message: { Text(workspace.playlists.errorMessage ?? "") }
+        .onChange(of: rowModel.resultRevision) { selectedTracks.formIntersection(rows.map(\.id)) }
         .onChange(of: activeSearch.results) { rebuildRows() }
         .onChange(of: sortOrder) { rebuildRows() }
         .onChange(of: selectedSource) { selectedTracks = []; rebuildRows() }
@@ -159,7 +161,7 @@ struct WelcomeView: View {
                 }.padding(.horizontal, 20).padding(.bottom, 12)
             }
             if library.summary != nil { searchBar }
-            if let error = activeSearch.errorMessage { Text(error).foregroundStyle(.red).padding(.horizontal, 20) }
+            if let error = activeSearch.errorMessage ?? rowModel.errorMessage { Text(error).foregroundStyle(.red).padding(.horizontal, 20) }
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -174,8 +176,7 @@ struct WelcomeView: View {
     }
 
     private func rebuildRows() {
-        rows = LibraryTableData.rows(visibleTracks, in: library.library, order: sortOrder)
-        selectedTracks.formIntersection(rows.map(\.id))
+        rowModel.update(visibleTracks, in: library.library, order: sortOrder)
     }
 
     private func play(_ id: String, selected: Set<String>) {
@@ -279,6 +280,9 @@ struct WelcomeView: View {
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(isSearchFocused ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSearchFocused ? 2 : 1) }
             .frame(maxWidth: 320)
             Spacer(minLength: 16)
+            if rowModel.isPreparing {
+                ProgressView().controlSize(.small).help("正在整理歌曲列表")
+            }
             Text(activeSearch.isSearching ? "搜索中…" : activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "共 \(sourceTracks.count) 首" : "\(visibleTracks.count) / \(sourceTracks.count) 首")
                 .foregroundStyle(.secondary).monospacedDigit()
         }.padding(.horizontal, 20).padding(.bottom, 12)
@@ -298,7 +302,7 @@ struct WelcomeView: View {
             let isFiltering = !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (showExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: showExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "换个关键词试试，或清除搜索。" : (showExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
-            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist)
+            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist, isPreparing: rowModel.isPreparing)
         }
     }
 }

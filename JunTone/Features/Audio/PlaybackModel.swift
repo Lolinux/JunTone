@@ -222,7 +222,7 @@ final class PlaybackModel {
 
     func playQueuedTrack(_ id: String) {
         guard let track = queue.tracks.first(where: { $0.id == id }) else { return }
-        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.sourceUnavailable.localizedDescription; return }
         guard queue.select(track) else { return }
         load(track, bookmark: bookmark)
     }
@@ -230,14 +230,14 @@ final class PlaybackModel {
     func next() {
         var updated = queue
         guard updated.next(), let track = updated.current else { return }
-        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.sourceUnavailable.localizedDescription; return }
         queue = updated; load(track, bookmark: bookmark)
     }
 
     func previous() {
         var updated = queue
         guard updated.previous(), let track = updated.current else { return }
-        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.sourceUnavailable.localizedDescription; return }
         queue = updated; load(track, bookmark: bookmark)
     }
 
@@ -288,7 +288,7 @@ final class PlaybackModel {
     func togglePlayback() {
         guard !isLoading && !isCommandRunning else { return }
         if let position = resumePosition, let selectedTrack {
-            guard let access = bookmark(for: selectedTrack) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+            guard let access = bookmark(for: selectedTrack) else { errorMessage = PlaybackError.sourceUnavailable.localizedDescription; return }
             load(selectedTrack, bookmark: access, startingAt: position)
             return
         }
@@ -333,7 +333,7 @@ final class PlaybackModel {
     }
 
     private func stop(clearSelection: Bool, retainQueue: Bool = false) {
-        if !clearSelection, resumePosition != nil {
+        if !clearSelection, resumePosition != nil, !isLoading {
             invalidate()
             resumePosition = 0
             snapshot = PlaybackSnapshot(state: .stopped, duration: snapshot.duration)
@@ -405,7 +405,13 @@ final class PlaybackModel {
                     }
                     if result.state == .ended && result.completedNaturally {
                         // Replacing the session cancels this ticker; consume completion only once.
-                        if self.queue.advanceAfterCompletion(), let track = self.selectedTrack, let bookmark = self.bookmark(for: track) {
+                        var updated = self.queue
+                        if updated.advanceAfterCompletion(), let track = updated.current {
+                            guard let bookmark = self.bookmark(for: track) else {
+                                self.errorMessage = PlaybackError.sourceUnavailable.localizedDescription
+                                return
+                            }
+                            self.queue = updated
                             self.load(track, bookmark: bookmark)
                         }
                         return

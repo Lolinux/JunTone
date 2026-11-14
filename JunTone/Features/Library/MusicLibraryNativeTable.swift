@@ -122,7 +122,9 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             #if DEBUG
             let start = ProcessInfo.processInfo.systemUptime
             #endif
-            if !applying { publishSelection() }
+            // Empty rows during background preparation are a view transition,
+            // not a user deselection. AppKit may deliver this after reloadData.
+            if !applying && !(parent.isPreparing && rows.isEmpty) { publishSelection() }
             #if DEBUG
             AppLog.library.debug("Library selection published; count=\(self.table?.selectedRowIndexes.count ?? 0) ms=\((ProcessInfo.processInfo.systemUptime - start) * 1000)")
             #endif

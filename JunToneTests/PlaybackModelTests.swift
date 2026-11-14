@@ -695,6 +695,7 @@ actor ModelTestEngine: AudioEngine {
     private var snapshotPending: CheckedContinuation<Void, Never>?
     private var snapshotWaiter: CheckedContinuation<Void, Never>?
     private(set) var plays = 0
+    private(set) var stops = 0
     init(delayLoad: Bool = false) { self.delayLoad = delayLoad }
 
     func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
@@ -714,7 +715,7 @@ actor ModelTestEngine: AudioEngine {
         plays += 1; value.state = .playing; value.completedNaturally = false; return value
     }
     func pause() async -> PlaybackSnapshot { value.state = .paused; return value }
-    func stop() async -> PlaybackSnapshot { value.state = .stopped; value.position = 0; return value }
+    func stop() async -> PlaybackSnapshot { stops += 1; value.state = .stopped; value.position = 0; return value }
     func unload() async -> PlaybackSnapshot { value = PlaybackSnapshot(); return value }
     func seek(to seconds: TimeInterval) async throws -> PlaybackSnapshot {
         value.position = seconds; value.completedNaturally = false

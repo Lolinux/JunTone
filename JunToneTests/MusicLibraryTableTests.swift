@@ -11,8 +11,8 @@ final class MusicLibraryTableTests: XCTestCase {
             LibraryTableRow(track: LibraryTrack(relativePath: "\($0).flac", sourceID: "source"), metadata: TrackMetadata(title: "歌曲\($0)", artist: "艺术家", album: "专辑"), source: "来源", state: $0 == 3 ? .offline : .available)
         }
     }
-    private func view(_ state: LibrarySelectionFixture, rows: [LibraryTableRow]? = nil, current: String? = nil, playing: Bool = false, excluded: Bool = false, source: Bool = false) -> MusicLibraryTable {
-        MusicLibraryTable(rows: rows ?? self.rows(), currentTrackID: current, isPlaying: playing, isExcluded: excluded, isWorking: false, showSource: source, libraryRevision: "revision", selection: Binding(get: { state.selection }, set: { state.published = $0; if !state.deferWrite { state.selection = $0 } }), sortOrder: Binding(get: { state.order }, set: { state.order = $0 }), play: { state.starts.append(($0,$1)); state.selectionWhenPlaying = state.published }, enqueue: { state.enqueued = $0 }, exclude: { state.excluded = $0 }, restore: { state.restored = $0 }, playlists: [], playlistWorking: false, addToPlaylist: { _,_ in })
+    private func view(_ state: LibrarySelectionFixture, rows: [LibraryTableRow]? = nil, current: String? = nil, playing: Bool = false, excluded: Bool = false, source: Bool = false, preparing: Bool = false) -> MusicLibraryTable {
+        MusicLibraryTable(rows: rows ?? self.rows(), currentTrackID: current, isPlaying: playing, isExcluded: excluded, isWorking: false, showSource: source, libraryRevision: "revision", selection: Binding(get: { state.selection }, set: { state.published = $0; if !state.deferWrite { state.selection = $0 } }), sortOrder: Binding(get: { state.order }, set: { state.order = $0 }), play: { state.starts.append(($0,$1)); state.selectionWhenPlaying = state.published }, enqueue: { state.enqueued = $0 }, exclude: { state.excluded = $0 }, restore: { state.restored = $0 }, playlists: [], playlistWorking: false, addToPlaylist: { _,_ in }, isPreparing: preparing)
     }
     private func setup(_ view: MusicLibraryTable) -> (MusicLibraryNativeTable.Coordinator, LibraryCountingTable, NSScrollView) {
         let coordinator = MusicLibraryNativeTable.Coordinator(view)
@@ -31,6 +31,17 @@ final class MusicLibraryTableTests: XCTestCase {
         XCTAssertEqual(LibraryQueueDrag.typeIdentifier, "com.juntone.library-queue-tracks", "Existing local drags retain their identifier")
     }
 
+    func testTransientEmptyPreparationCannotPublishDelayedDeselection() {
+        let state = LibrarySelectionFixture(), data = rows()
+        state.selection = [data[1].id]
+        let (coordinator, table, scroll) = setup(view(state, rows: data))
+        coordinator.update(view(state, rows: [], preparing: true), scroll: scroll)
+        coordinator.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification, object: table))
+        XCTAssertEqual(state.selection, [data[1].id], "Transient reload is not a user deselection")
+        coordinator.update(view(state, rows: data), scroll: scroll)
+        XCTAssertEqual(table.selectedRowIndexes, [1])
+        XCTAssertEqual(state.selection, [data[1].id])
+    }
     func testSelectionAndPlaybackTicksDoNotReloadOrActivateLibrary() {
         let state = LibrarySelectionFixture(), data = rows(10_000)
         let (coordinator, table, scroll) = setup(view(state, rows: data))
