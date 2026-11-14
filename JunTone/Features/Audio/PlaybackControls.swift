@@ -7,6 +7,7 @@ struct PlaybackControls: View {
     var toggleQueue: (() -> Void)?
     var isLyricsVisible = false
     var toggleLyrics: (() -> Void)?
+    var sessionNotice: String?
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
 
@@ -65,6 +66,10 @@ struct PlaybackControls: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("playback-time")
 
+            if let sessionNotice {
+                Text(sessionNotice).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let error = model.errorMessage {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(error).foregroundStyle(.red).accessibilityLabel("播放错误：\(error)")

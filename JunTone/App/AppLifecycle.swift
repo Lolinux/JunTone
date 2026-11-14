@@ -1,0 +1,17 @@
+import AppKit
+
+@MainActor
+final class AppLifecycle: NSObject, NSApplicationDelegate {
+    weak var workspace: MusicWorkspace?
+    private var waiting = false
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let workspace else { return .terminateNow }
+        guard !waiting else { return .terminateLater }
+        waiting = true
+        Task {
+            await workspace.playbackSession.flush()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}

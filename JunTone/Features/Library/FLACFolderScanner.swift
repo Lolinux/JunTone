@@ -1,6 +1,6 @@
 import Foundation
 
-struct LibraryTrack: Identifiable, Equatable, Sendable {
+struct LibraryTrack: Identifiable, Codable, Equatable, Sendable {
     let relativePath: String
     var sourceID: String? = nil
     var id: String { sourceID.map { "\($0)|\(relativePath)" } ?? relativePath }

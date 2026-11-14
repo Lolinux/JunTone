@@ -22,7 +22,7 @@ enum PlaybackMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Only the mode is a preference; the queue, history and position remain in memory.
+/// Mode remains a preference; session references/position use their own store.
 @MainActor
 struct PlaybackModePreferences {
     private let defaults: UserDefaults

@@ -10,12 +10,19 @@ final class MusicWorkspace {
     let metadata: TrackMetadataService
     let library: MusicLibraryModel
     let playback: PlaybackModel
+    let playbackSession: PlaybackSessionController
     let playlists: PlaylistModel
     let lyrics: LyricsModel
     var pendingFolderAdd = false
     var isQueueVisible = false
     var isLyricsVisible = false
     @ObservationIgnored private var observers: [AnyCancellable] = []
+
+    func restorePlaybackIfReady() {
+        // An unreadable index is not evidence that the old queue is empty.
+        guard !library.isWorking, library.errorMessage == nil else { return }
+        playbackSession.restoreIfNeeded { [weak library] in library?.library ?? MusicLibrarySnapshot() }
+    }
 
     init() {
         let index = SQLiteLibraryIndex()
@@ -28,6 +35,7 @@ final class MusicWorkspace {
         })
         self.index = index; self.metadata = metadata
         self.playback = playback; self.library = library
+        self.playbackSession = PlaybackSessionController(model: playback)
         self.playlists = PlaylistModel(store: index)
         self.lyrics = LyricsModel()
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {

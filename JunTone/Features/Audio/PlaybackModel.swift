@@ -4,7 +4,9 @@ import Observation
 @MainActor
 @Observable
 final class PlaybackModel {
-    private(set) var queue = PlaybackQueue()
+    private(set) var queue = PlaybackQueue() {
+        didSet { if queue != oldValue { activityRevision &+= 1; sessionChanged?() } }
+    }
     private(set) var queueID = UUID()
     var selectedTrack: LibraryTrack? { queue.current }
     var canPlayPrevious: Bool { queue.hasPrevious }
@@ -19,7 +21,7 @@ final class PlaybackModel {
     }
     private(set) var volume: PlaybackVolume
     private(set) var isApplyingVolume = false
-    private(set) var snapshot = PlaybackSnapshot()
+    private(set) var snapshot = PlaybackSnapshot() { didSet { if snapshot != oldValue { sessionChanged?() } } }
     private(set) var isLoading = false
     private(set) var isCommandRunning = false
     private(set) var errorMessage: String?
@@ -28,6 +30,10 @@ final class PlaybackModel {
         [.playing, .paused, .ended].contains(snapshot.state)
     }
 
+    @ObservationIgnored var sessionChanged: (@MainActor () -> Void)?
+    @ObservationIgnored private(set) var activityRevision: UInt64 = 0
+    @ObservationIgnored private var resumePosition: TimeInterval?
+    @ObservationIgnored private var restoredQueuePending = false
     @ObservationIgnored private let engine: any AudioEngine
     @ObservationIgnored private let files: any PlaybackFileProviding
     @ObservationIgnored private let preferences: PlaybackModePreferences?
@@ -57,6 +63,52 @@ final class PlaybackModel {
     }
 
     deinit { operation?.cancel(); ticker?.cancel(); volumeTask?.cancel() }
+
+    var sessionCheckpoint: PlaybackSession {
+        PlaybackSession(tracks: queue.tracks, currentID: selectedTrack?.id,
+                        position: selectedTrack == nil ? 0 : snapshot.position,
+                        duration: selectedTrack == nil ? 0 : snapshot.duration)
+    }
+
+    @discardableResult
+    func restoreSession(_ saved: PlaybackSession, in library: MusicLibrarySnapshot) -> Bool {
+        guard queue.tracks.isEmpty, snapshot.state == .idle, !isLoading, !isCommandRunning,
+              (try? saved.validate()) != nil else { return false }
+        let tracks = saved.resolved(in: library)
+        var restored = PlaybackQueue(mode: mode)
+        _ = restored.insert(tracks, at: 0)
+        if let current = tracks.first(where: { $0.id == saved.currentID }) { _ = restored.select(current) }
+        queue = restored; queueID = UUID()
+        sourceBookmarks = library.playbackBookmarks; bookmark = nil
+        restoredQueuePending = true
+        resumePosition = selectedTrack == nil ? nil : min(saved.position, saved.duration)
+        snapshot = PlaybackSnapshot(state: selectedTrack == nil ? .idle : .paused,
+                                    position: resumePosition ?? 0, duration: selectedTrack == nil ? 0 : saved.duration)
+        return true
+    }
+
+    func reconcileRestoredQueue(in library: MusicLibrarySnapshot) {
+        guard restoredQueuePending else { return }
+        let known = Set(library.tracks.map(\.id)).subtracting(library.excludedIDs)
+        let removed = Set(queue.tracks.map(\.id)).subtracting(known)
+        if queue.remove(removed) > 0 {
+            queueID = UUID()
+            if selectedTrack == nil { resumePosition = nil; snapshot = PlaybackSnapshot() }
+        }
+        sourceBookmarks = library.playbackBookmarks
+    }
+
+    func checkpointForTermination() async -> PlaybackSession {
+        await operation?.value
+        ticker?.cancel(); ticker = nil
+        if selectedTrack != nil, resumePosition == nil {
+            let id = session
+            let value = await engine.pause()
+            if session == id, value.duration > 0 { snapshot = value }
+        }
+        return sessionCheckpoint
+    }
+
 
     func setVolume(_ level: Double) {
         var updated = volume
@@ -119,6 +171,7 @@ final class PlaybackModel {
 
     func reconcileSources(_ bookmarks: [String: Data]) {
         sourceBookmarks = bookmarks
+        if restoredQueuePending { return }
         if let source = selectedTrack?.sourceID {
             guard let access = bookmarks[source], access == bookmark else { reset(); return }
         }
@@ -168,27 +221,34 @@ final class PlaybackModel {
     }
 
     func playQueuedTrack(_ id: String) {
-        guard let track = queue.tracks.first(where: { $0.id == id }),
-              let bookmark = bookmark(for: track), queue.select(track) else { return }
+        guard let track = queue.tracks.first(where: { $0.id == id }) else { return }
+        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+        guard queue.select(track) else { return }
         load(track, bookmark: bookmark)
     }
 
     func next() {
-        guard queue.next(), let track = queue.current, let bookmark = bookmark(for: track) else { return }
-        load(track, bookmark: bookmark)
+        var updated = queue
+        guard updated.next(), let track = updated.current else { return }
+        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+        queue = updated; load(track, bookmark: bookmark)
     }
 
     func previous() {
-        guard queue.previous(), let track = queue.current, let bookmark = bookmark(for: track) else { return }
-        load(track, bookmark: bookmark)
+        var updated = queue
+        guard updated.previous(), let track = updated.current else { return }
+        guard let bookmark = bookmark(for: track) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+        queue = updated; load(track, bookmark: bookmark)
     }
 
-    private func load(_ track: LibraryTrack, bookmark: Data) {
+    private func load(_ track: LibraryTrack, bookmark: Data, startingAt: TimeInterval? = nil) {
+        let resumeDuration = startingAt == nil ? 0 : snapshot.duration
+        resumePosition = startingAt; restoredQueuePending = startingAt != nil
         let started = ProcessInfo.processInfo.systemUptime
         invalidate()
         let id = session
         self.bookmark = bookmark
-        snapshot = PlaybackSnapshot()
+        snapshot = PlaybackSnapshot(position: startingAt ?? 0, duration: resumeDuration)
         isLoading = true
         errorMessage = nil
         operation = Task { [weak self, engine, files] in
@@ -197,7 +257,8 @@ final class PlaybackModel {
                 _ = await engine.unload()
                 let file = try await files.open(track, bookmark: bookmark)
                 try Task.checkCancellation()
-                _ = try await engine.load(file)
+                let loaded = try await engine.load(file)
+                if let startingAt { _ = try await engine.seek(to: min(startingAt, loaded.duration)) }
                 try Task.checkCancellation()
                 guard let self, self.session == id else { return }
                 await self.flushVolume()
@@ -205,6 +266,7 @@ final class PlaybackModel {
                 let result = try await engine.play()
                 guard self.session == id else { return }
                 self.snapshot = result
+                self.resumePosition = nil; self.restoredQueuePending = false
                 self.isLoading = false
                 self.operation = nil
                 self.startPolling(session: id)
@@ -215,7 +277,7 @@ final class PlaybackModel {
                 self.isLoading = false
                 self.operation = nil
                 if !(error is CancellationError) {
-                    self.snapshot = PlaybackSnapshot(state: .failed)
+                    self.snapshot = PlaybackSnapshot(state: .failed, position: startingAt ?? 0, duration: resumeDuration)
                     self.errorMessage = (error as? PlaybackError)?.localizedDescription ?? PlaybackError.cannotPlay.localizedDescription
                     AppLog.audio.error("Queue track loading or playback failed")
                 }
@@ -225,6 +287,11 @@ final class PlaybackModel {
 
     func togglePlayback() {
         guard !isLoading && !isCommandRunning else { return }
+        if let position = resumePosition, let selectedTrack {
+            guard let access = bookmark(for: selectedTrack) else { errorMessage = PlaybackError.accessDenied.localizedDescription; return }
+            load(selectedTrack, bookmark: access, startingAt: position)
+            return
+        }
         if selectedTrack == nil, let first = queue.tracks.first {
             playQueuedTrack(first.id)
             return
@@ -240,6 +307,13 @@ final class PlaybackModel {
 
     func seek(to seconds: TimeInterval) {
         guard canSeek else { return }
+        activityRevision &+= 1
+        if resumePosition != nil {
+            guard seconds.isFinite else { errorMessage = PlaybackError.invalidSeek.localizedDescription; return }
+            let position = min(max(0, seconds), snapshot.duration)
+            resumePosition = position; snapshot.position = position; snapshot.completedNaturally = false
+            return
+        }
         command(.seek(seconds))
     }
 
@@ -247,6 +321,7 @@ final class PlaybackModel {
     func reset() { stop(clearSelection: true) }
 
     private func invalidate() {
+        activityRevision &+= 1
         operation?.cancel()
         ticker?.cancel()
         operation = nil
@@ -258,6 +333,14 @@ final class PlaybackModel {
     }
 
     private func stop(clearSelection: Bool, retainQueue: Bool = false) {
+        if !clearSelection, resumePosition != nil {
+            invalidate()
+            resumePosition = 0
+            snapshot = PlaybackSnapshot(state: .stopped, duration: snapshot.duration)
+            errorMessage = nil
+            return
+        }
+        resumePosition = nil; restoredQueuePending = false
         invalidate()
         let id = session
         if clearSelection {

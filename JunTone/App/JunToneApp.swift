@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct JunToneApp: App {
+    @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
     @State private var workspace: MusicWorkspace?
     init() {
         let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
@@ -11,7 +12,7 @@ struct JunToneApp: App {
 
     var body: some Scene {
         Window("钧天 · JunTone", id: "main") {
-            if let workspace { WelcomeView(workspace: workspace) }
+            if let workspace { WelcomeView(workspace: workspace).onAppear { lifecycle.workspace = workspace } }
             else { Color.clear }
         }
         .defaultSize(width: 960, height: 640)

@@ -75,7 +75,7 @@ struct WelcomeView: View {
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
-            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() }, isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() })
+            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() }, isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() }, sessionNotice: workspace.playbackSession.notice)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
@@ -84,6 +84,7 @@ struct WelcomeView: View {
             workspace.playlists.restoreIfNeeded()
             configureLibrary()
         }
+        .onChange(of: library.isWorking) { workspace.restorePlaybackIfReady() }
         .onChange(of: library.revision) {
             configureLibrary()
             if let selectedSource, !library.folders.contains(where: { $0.id == selectedSource }) { self.selectedSource = nil }
@@ -165,6 +166,7 @@ struct WelcomeView: View {
     }
 
     private func configureLibrary() {
+        workspace.restorePlaybackIfReady()
         metadata.load(library.summary)
         search.configure(library.summary)
         excludedSearch.configure(library.library.summary(excluded: true))

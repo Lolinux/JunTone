@@ -316,3 +316,10 @@ Apple [pasteboardWriterForRow](https://developer.apple.com/documentation/appkit/
 旧保存列表使用 NSTableView.doubleAction 与 clickedRow；此入口没有提交相应选择。先增加“旧选中 A、激活目标 B”的回归用例，旧代码确实能启动 B 却仍选 A，目标选择的两项断言失败。这个已验证的源码缺口与用户的完整事件故障区分：本轮初次实际操作见到 B 选中而旧曲继续，后续两次诊断操作正常，没有得到完整失败事件序列，因此没有据猜测归因系统窗口点击计数。
 
 新保存列表独立按行/邻近坐标和 [NSEvent.doubleClickInterval](https://developer.apple.com/documentation/appkit/nsevent/doubleclickinterval) 判定完成的两次点击；使用实际捕获的行号激活，不以 clickedRow 或 selectedRow 猜测用户目标。相邻位置检查阻止同一行不同列的两次快速单击误播放；第一击跨行时清空旧配对。没有更改系统双击速度、重投事件或引入等待计时器。
+
+
+## 当前播放会话恢复的本机证据（2026-11-14，0.0.32）
+
+本轮以应用源码、隔离测试与正常沙盒运行验证，不新增外部 SDK。恢复只构造 PlaybackModel 的暂停快照，首次 play 才 load/seek；正常 Release 重开两首 FLAC 队列停在 37 秒，等待后不前进，`lsof` 只计数确认进程打开的 FLAC 为零。恢复前跳至 51 秒再播放，周期 JSON 观察到约 55.62 秒，证明恢复没有从零重启音频。
+
+正常播放中菜单退出后，最终记录为另一首 94.645333 秒；正常重开最终 Release 的滑杆精确一致并保持暂停。清空、退出、再开仍空；慢写入与迟到恢复隔离、离线引用/新书签、错误及未来版本保护由独立测试覆盖。没有修改原音频，也没有以模拟引擎替代上述实际 FLAC 的运行检查。完整细节与未验证项见 VALIDATION 的 0.0.32 节。
