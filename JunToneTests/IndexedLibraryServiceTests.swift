@@ -59,7 +59,7 @@ final class IndexedLibraryServiceTests: XCTestCase {
         let scanner = IndexTestScanner()
         let service = IndexedLibraryService(index: store, legacy: IndexLegacyBookmark(), access: IndexTestAccess(root: root), scanner: scanner, metadata: IndexTestMetadata())
         let migrated = try requireIndexed(try await service.restore())
-        XCTAssertEqual(migrated.scan.flacCount, 2)
+        XCTAssertEqual(migrated.scan.audioCount, 2)
         let reopened = IndexedLibraryService(index: SQLiteLibraryIndex(fileURL: dbURL), legacy: IndexLegacyBookmark(fails: true), access: IndexTestAccess(root: root), scanner: IndexTestScanner(fails: true), metadata: IndexTestMetadata(failsAll: true))
         let restored = try requireIndexed(try await reopened.restore())
         XCTAssertEqual(restored.scan.tracks, migrated.scan.tracks)
@@ -106,7 +106,7 @@ final class IndexedLibraryServiceTests: XCTestCase {
         let service = IndexedLibraryService(index: store, access: IndexTestAccess(root: root), scanner: IndexTestScanner(), metadata: IndexTestMetadata(failFirst: true))
         _ = try await service.select(root)
         let restored = try requireIndexed(try await store.load())
-        XCTAssertEqual(restored.scan.flacCount, 2)
+        XCTAssertEqual(restored.scan.audioCount, 2)
         XCTAssertEqual(restored.indexedMetadata?["one.flac"]?.hasReadWarning, true)
         XCTAssertEqual(restored.indexedMetadata?["two.flac"]?.title, "标签 two")
     }
@@ -178,7 +178,7 @@ private actor IndexTestScanner: FolderScanning {
     func scan(_ url: URL) async throws -> FolderScanResult {
         calls += 1
         if fails { throw LibraryFolderError.folderUnavailable }
-        return FolderScanResult(flacCount: paths.count, skippedItemCount: skipped, tracks: paths.map { LibraryTrack(relativePath: $0) })
+        return FolderScanResult(audioCount: paths.count, skippedItemCount: skipped, tracks: paths.map { LibraryTrack(relativePath: $0) })
     }
 }
 

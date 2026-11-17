@@ -7,8 +7,8 @@ final class LibraryFolderTests: XCTestCase {
         for index in 0..<1200 { try Data().write(to: root.appending(path: "generated-\(index).flac")) }
         try Data().write(to: root.appending(path: "notes.txt"))
         let recorder = EnumerationProgressRecorder()
-        let result = try await FLACFolderScanner().scan(root, progress: { await recorder.record($0) })
-        XCTAssertEqual(result.flacCount, 1200)
+        let result = try await AudioFolderScanner().scan(root, progress: { await recorder.record($0) })
+        XCTAssertEqual(result.audioCount, 1200)
         let updates = await recorder.updates
         XCTAssertEqual(updates.last, FolderEnumerationUpdate(found: 1200, visited: 1201))
         XCTAssertEqual(updates.map(\.found), updates.map(\.found).sorted())
@@ -39,15 +39,15 @@ final class LibraryFolderTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: root.appending(path: "linked.flac"), withDestinationURL: root.appending(path: "one.flac"))
         try FileManager.default.createSymbolicLink(at: root.appending(path: "linked-directory"), withDestinationURL: nested)
 
-        let result = try await FLACFolderScanner().scan(root)
-        XCTAssertEqual(result.flacCount, 2)
+        let result = try await AudioFolderScanner().scan(root)
+        XCTAssertEqual(result.audioCount, 2)
         XCTAssertEqual(result.skippedItemCount, 0)
         XCTAssertEqual(Set(result.tracks.map(\.relativePath)), ["one.flac", "中文 空格 & 子目录/two.FLAC"])
     }
 
     func testEmptyFolderIsValid() async throws {
-        let result = try await FLACFolderScanner().scan(temporaryDirectory())
-        XCTAssertEqual(result.flacCount, 0)
+        let result = try await AudioFolderScanner().scan(temporaryDirectory())
+        XCTAssertEqual(result.audioCount, 0)
     }
 
     func testMissingFolderAndFileRootFailInsteadOfReturningZero() async throws {
@@ -56,7 +56,7 @@ final class LibraryFolderTests: XCTestCase {
         try Data().write(to: file)
         for url in [root.appending(path: "missing"), file] {
             do {
-                _ = try await FLACFolderScanner().scan(url)
+                _ = try await AudioFolderScanner().scan(url)
                 XCTFail("An inaccessible root must not be treated as an empty music folder")
             } catch {
                 XCTAssertEqual(error as? LibraryFolderError, .folderUnavailable)
@@ -68,7 +68,7 @@ final class LibraryFolderTests: XCTestCase {
         let root = try temporaryDirectory()
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await FLACFolderScanner().scan(root)
+            return try await AudioFolderScanner().scan(root)
         }
         do {
             _ = try await task.value
@@ -91,7 +91,7 @@ final class LibraryFolderTests: XCTestCase {
         let environment = BookmarkEnvironment(url: root)
         let service = LibraryFolderService(store: environment, access: environment, scanner: FixedScanner())
         let result = try await service.select(root)
-        XCTAssertEqual(result.scan.flacCount, 13)
+        XCTAssertEqual(result.scan.audioCount, 13)
         XCTAssertEqual(environment.snapshot, .init(starts: 1, stops: 1, saves: 1, creations: 1))
     }
 
@@ -108,7 +108,7 @@ final class LibraryFolderTests: XCTestCase {
             let environment = BookmarkEnvironment(url: try temporaryDirectory(), saved: Data([1]), stale: stale)
             let service = LibraryFolderService(store: environment, access: environment, scanner: FixedScanner())
             let result = try await service.restore()
-            XCTAssertEqual(result?.scan.flacCount, 13)
+            XCTAssertEqual(result?.scan.audioCount, 13)
             XCTAssertEqual(environment.snapshot, .init(starts: 1, stops: 1, saves: stale ? 1 : 0, creations: stale ? 1 : 0))
         }
     }
@@ -181,7 +181,7 @@ private struct FixedScanner: FolderScanning {
 
     func scan(_ url: URL) async throws -> FolderScanResult {
         if let failure { throw failure }
-        return FolderScanResult(flacCount: 13, skippedItemCount: 0)
+        return FolderScanResult(audioCount: 13, skippedItemCount: 0)
     }
 }
 

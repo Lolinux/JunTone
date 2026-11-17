@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class TrackMetadataModelTests: XCTestCase {
     private func summary(bookmark: UInt8, paths: [String] = ["one.flac"]) -> LibraryFolderSummary {
-        LibraryFolderSummary(name: "test", scan: FolderScanResult(flacCount: paths.count, skippedItemCount: 0, tracks: paths.map { LibraryTrack(relativePath: $0) }), bookmarkData: Data([bookmark]))
+        LibraryFolderSummary(name: "test", scan: FolderScanResult(audioCount: paths.count, skippedItemCount: 0, tracks: paths.map { LibraryTrack(relativePath: $0) }), bookmarkData: Data([bookmark]))
     }
 
     func testOldFolderResultCannotOverwriteSamePathInNewFolder() async throws {

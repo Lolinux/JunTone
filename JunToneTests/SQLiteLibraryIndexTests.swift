@@ -68,7 +68,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         let index = SQLiteLibraryIndex(fileURL: try databaseURL())
         let tracks = (0..<500).map { LibraryTrack(relativePath: "sample-\($0).flac") }
         let metadata = Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0.element.id, TrackMetadata(title: "黑色天空 \($0.offset)", artist: "测试歌手")) })
-        let saved = try await index.replace(LibraryFolderSummary(name: "generated", scan: FolderScanResult(flacCount: tracks.count, skippedItemCount: 0, tracks: tracks), bookmarkData: Data([1]), indexedMetadata: metadata))
+        let saved = try await index.replace(LibraryFolderSummary(name: "generated", scan: FolderScanResult(audioCount: tracks.count, skippedItemCount: 0, tracks: tracks), bookmarkData: Data([1]), indexedMetadata: metadata))
         let revision = try XCTUnwrap(saved.indexRevision)
         let found = try await index.search("hstk", revision: revision)
         XCTAssertEqual(found, tracks)
@@ -230,7 +230,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         updated.indexedMetadata = ["one.flac": TrackMetadata(title: "更新标题")]
         let saved = try await index.replace(updated)
         let restored = try requireIndexed(try await index.load())
-        XCTAssertEqual(restored.scan.flacCount, 1)
+        XCTAssertEqual(restored.scan.audioCount, 1)
         XCTAssertEqual(restored.indexedMetadata?["one.flac"]?.title, "更新标题")
         let old = try await index.search("", revision: XCTUnwrap(original.indexRevision))
         XCTAssertTrue(old.isEmpty)
@@ -306,7 +306,7 @@ func indexFixture(paths: [String] = ["one.flac", "two.flac", "three.flac", "中�
         "three.flac": TrackMetadata(title: "50%_ O'Neil", artist: "Mix"),
         "中文 空格/回退.flac": TrackMetadata(hasReadWarning: true)
     ]
-    return LibraryFolderSummary(name: "测试目录", scan: FolderScanResult(flacCount: paths.count, skippedItemCount: 0, tracks: paths.map { LibraryTrack(relativePath: $0) }), bookmarkData: Data([7]), indexedMetadata: values)
+    return LibraryFolderSummary(name: "测试目录", scan: FolderScanResult(audioCount: paths.count, skippedItemCount: 0, tracks: paths.map { LibraryTrack(relativePath: $0) }), bookmarkData: Data([7]), indexedMetadata: values)
 }
 
 func requireIndexed(_ value: LibraryFolderSummary?, file: StaticString = #filePath, line: UInt = #line) throws -> LibraryFolderSummary {

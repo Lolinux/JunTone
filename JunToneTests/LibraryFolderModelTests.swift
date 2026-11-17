@@ -162,7 +162,7 @@ private actor ControlledFolderService: LibraryFolderServing {
     func reportSaving() async { await progress?(.saving) }
 
     func select(_ url: URL, progress: LibraryProgressHandler?) async throws -> LibraryFolderSummary {
-        LibraryFolderSummary(name: url.lastPathComponent, scan: FolderScanResult(flacCount: 1, skippedItemCount: 0), scanReport: report)
+        LibraryFolderSummary(name: url.lastPathComponent, scan: FolderScanResult(audioCount: 1, skippedItemCount: 0), scanReport: report)
     }
 
     func waitForRestore() async {
@@ -171,7 +171,7 @@ private actor ControlledFolderService: LibraryFolderServing {
     }
 
     func completeRestore() {
-        pending?.resume(returning: LibraryFolderSummary(name: "old", scan: FolderScanResult(flacCount: 99, skippedItemCount: 0)))
+        pending?.resume(returning: LibraryFolderSummary(name: "old", scan: FolderScanResult(audioCount: 99, skippedItemCount: 0)))
         pending = nil
     }
 

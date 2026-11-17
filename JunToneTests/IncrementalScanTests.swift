@@ -177,7 +177,7 @@ final class IncrementalScanTests: XCTestCase {
         XCTAssertEqual(calls, ["one.flac"])
         try FileManager.default.removeItem(at: root.appending(path: "one.flac"))
         let empty = try requireIndexed(try await service.rescan())
-        XCTAssertEqual(empty.scan.flacCount, 0)
+        XCTAssertEqual(empty.scan.audioCount, 0)
         XCTAssertEqual(empty.scanReport?.removed, 1)
         let reopened = try requireIndexed(try await index.load())
         XCTAssertTrue(reopened.scan.tracks.isEmpty)

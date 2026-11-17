@@ -71,7 +71,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         metadata[path] = TrackMetadata(title: text(row, 1), artist: text(row, 2), album: text(row, 3), artwork: blob(row, 4), hasReadWarning: sqlite3_column_int(row, 5) != 0)
                     }
                 }
-                return LibraryFolderSummary(name: root.0, scan: FolderScanResult(flacCount: tracks.count, skippedItemCount: 0, tracks: tracks, fingerprints: fingerprints), bookmarkData: root.1, indexedMetadata: metadata, indexRevision: root.2, restoredFromIndex: true)
+                return LibraryFolderSummary(name: root.0, scan: FolderScanResult(audioCount: tracks.count, skippedItemCount: 0, tracks: tracks, fingerprints: fingerprints), bookmarkData: root.1, indexedMetadata: metadata, indexRevision: root.2, restoredFromIndex: true)
             }
         }
     }
@@ -86,7 +86,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
 
     private func write(_ summary: LibraryFolderSummary, reusing reused: Set<String>, expectedRevision: String?) throws -> LibraryFolderSummary {
         guard let bookmark = summary.bookmarkData, !bookmark.isEmpty, summary.scan.skippedItemCount == 0,
-              summary.scan.flacCount == summary.scan.tracks.count else { throw LibraryIndexError.invalidRecord }
+              summary.scan.audioCount == summary.scan.tracks.count else { throw LibraryIndexError.invalidRecord }
         let revision = UUID().uuidString
         try withConnection { database in
             try transaction(database, begin: "BEGIN IMMEDIATE") {

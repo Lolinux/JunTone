@@ -40,6 +40,7 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
         defer { withExtendedLifetime(file) {} }
         try Task.checkCancellation()
         // FLAC exposes Vorbis comments here even when commonMetadata is empty.
+        let format = try SupportedAudioFormat.inspect(file.url)
         let asset = AVURLAsset(url: file.url)
         let items = try await asset.load(.metadata)
         var title: String?
@@ -47,6 +48,7 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
         var album: String?
         var artwork: Data?
         var warning = false
+        var nativeInfoFields: Set<String> = []
         for item in items {
             try Task.checkCancellation()
             let field: String?
@@ -63,9 +65,10 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
                     guard let raw = try await item.load(.stringValue) else { continue }
                     let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !value.isEmpty else { continue }
-                    if field == "TITLE" && title == nil { title = value }
-                    if field == "ARTIST" && artist == nil { artist = value }
-                    if field == "ALBUM" && album == nil { album = value }
+                    let isInfo = item.identifier?.rawValue.hasPrefix("caaf/info-") == true
+                    if field == "TITLE" && title == nil { title = value; if isInfo { nativeInfoFields.insert("TITLE") } }
+                    if field == "ARTIST" && artist == nil { artist = value; if isInfo { nativeInfoFields.insert("ARTIST") } }
+                    if field == "ALBUM" && album == nil { album = value; if isInfo { nativeInfoFields.insert("ALBUM") } }
                 case "ARTWORK", "METADATA_BLOCK_PICTURE":
                     guard artwork == nil else { continue }
                     if let data = try await item.load(.dataValue) {
@@ -74,6 +77,17 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
                     }
                 default: break
                 }
+            } catch {
+                if error is CancellationError { throw error }
+                warning = true
+            }
+        }
+        if format.format == .wav {
+            do {
+                let info = try WAVInfoMetadata.read(file.url)
+                if title == nil || nativeInfoFields.contains("TITLE") { title = info["TITLE"] ?? title }
+                if artist == nil || nativeInfoFields.contains("ARTIST") { artist = info["ARTIST"] ?? artist }
+                if album == nil || nativeInfoFields.contains("ALBUM") { album = info["ALBUM"] ?? album }
             } catch {
                 if error is CancellationError { throw error }
                 warning = true

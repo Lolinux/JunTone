@@ -38,8 +38,8 @@ enum LibraryScanProgress: Equatable, Sendable {
         switch self {
         case .folder(let name): "正在检查“\(name)”…"
         case .restoring: "正在读取已保存的曲库…"
-        case .enumerating: "正在查找 FLAC 文件…"
-        case .discovering(let found, let visited): "已检查 \(visited) 个项目，发现 \(found) 首 FLAC"
+        case .enumerating: "正在查找音乐文件…"
+        case .discovering(let found, let visited): "已检查 \(visited) 个项目，发现 \(found) 首歌曲"
         case .metadata(let completed, let total): "读取歌曲信息 \(completed) / \(total)"
         case .saving: "正在保存曲库…"
         }
@@ -69,7 +69,7 @@ actor LibraryFolderService: LibraryFolderServing {
     init(
         store: any FolderBookmarkStoring = FolderBookmarkStore(),
         access: any FolderAccessProviding = SecurityScopedFolderAccess(),
-        scanner: any FolderScanning = FLACFolderScanner()
+        scanner: any FolderScanning = AudioFolderScanner()
     ) {
         self.store = store
         self.access = access

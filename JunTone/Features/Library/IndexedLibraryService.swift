@@ -7,7 +7,7 @@ actor IndexedLibraryService: LibraryFolderServing {
     private let scanner: any FolderScanning
     private let metadata: any TrackMetadataProviding
 
-    init(index: any LibraryIndexStoring, legacy: any FolderBookmarkStoring = FolderBookmarkStore(), access: any FolderAccessProviding = SecurityScopedFolderAccess(), scanner: any FolderScanning = FLACFolderScanner(), metadata: any TrackMetadataProviding = TrackMetadataService()) {
+    init(index: any LibraryIndexStoring, legacy: any FolderBookmarkStoring = FolderBookmarkStore(), access: any FolderAccessProviding = SecurityScopedFolderAccess(), scanner: any FolderScanning = AudioFolderScanner(), metadata: any TrackMetadataProviding = TrackMetadataService()) {
         self.index = index
         self.legacy = legacy
         self.access = access

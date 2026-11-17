@@ -334,3 +334,14 @@ Apple [pasteboardWriterForRow](https://developer.apple.com/documentation/appkit/
 原同步曲库行排序在一万条生成引用上约 275–282ms，因此从 WelcomeView 移到串行 actor；后台提交约 0.15ms，整理期间主线程心跳继续。该数字仅证明任务交接没有同步执行全部排序，不证明完整 UI 端到端降至 0.15ms。查询、序列化、拖动载荷、增量元数据复用和重现方法见 PERFORMANCE；不把生成引用或六首代表样本扩大为真实万首/全库完整听音验收。
 
 收尾增加两项中间状态选择防护回归，总计 314 项。正常界面中重新筛选仍见原选中项，纠正了把 AX 屏外未列出误判为丢选的初始判断；防护测试模拟延迟空行回调，不声称稳定复现了系统实际延迟通知。隔离正常沙盒已完成 APFS 实际离线/重连、无效书签注入后系统重新授权、文件改名/截断与恢复重试；来源缺失改为准确的 sourceUnavailable 提示，详见 VALIDATION。
+
+
+## 四类格式接入证据（2026-11-17，0.0.34）
+
+参考 Apple [kAudioFilePropertyFileFormat](https://developer.apple.com/documentation/audiotoolbox/kaudiofilepropertyfileformat) 与 [AudioFileGetProperty](https://developer.apple.com/documentation/audiotoolbox/audiofilegetproperty(_:_:_:_:))，生产代码读取真实容器和 ASBD 的编码/采样率/声道。WAV 改扩展名为 MP3/FLAC/M4A 的测试均拒绝；未以扩展名或 AVURLAsset 可打开推断全部支持。
+
+本机开发夹具使用 Homebrew LAME 4.0，formula 标记未停用，许可证 LGPL-2.0-or-later；官方 [下载说明](https://lame.sourceforge.io/index.php/download.php) 提供版本/许可背景。只用于测试进程生成 CBR160/VBR2，不链接或分发进应用。初次标签测试失败：继承 C locale 的 LAME 将中文 ID3 文本写空；UTF-8 locale 加 `--id3v2-utf16` 重新生成后，系统直接读出中文标题、艺术家和专辑。此为样本生成环境问题，不伪记为应用 ID3 解码修复。
+
+WAV 的本机原始 INFO 字节为有效 UTF-8，系统元数据字符串却为乱码，且 IPRD 未暴露为专辑。WAVInfoMetadata 直接从有界 RIFF INFO 取严格 UTF-8，补充原字段；16/24 位标题/艺术家/专辑、CSET 在 INFO 后出现、旧编码回退、超限/截断与取消均有回归。不推断系统在所有系统版本或所有 WAV 中都存在同一问题。
+
+全部 328 项测试通过、无跳过，其中新增 14 项覆盖容器/编码、完整实际解码与末尾后跳转、标签/封面回退、混合索引/搜索/增量复用/保存列表、实际引擎控制、跨格式自然切歌及 MP3 恢复。测试生成媒体在临时目录，不入库；UI 正向样本为七种生成信号。初始化预研缓存的 FFmpeg CBR MP3 起播成功但末尾失败：独立检查末帧需 522 字节而只剩 368 字节，HTTP 源报告与本地相同的 319,488 字节；它属于截断负样本，不计为真实 MP3 全程通过。补充生成 MP3 中部截断回归保持读取失败，不能把 EOF 错误当成自然结束。真实 FLAC 日常库与生成样本的结论分开，完整步骤见 VALIDATION。

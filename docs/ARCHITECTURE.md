@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.33 将曲库行整理放到后台并修复恢复/自然切歌边界；保留当前队列/歌曲/进度的独立恢复，默认暂停且按需打开音频；保留本地歌词、原生列表交互与悬浮当前队列；保留 0.0.21 保存列表和原生导航侧栏，SQLite v6；保留按需音频后端、当前队列、多目录授权、离线缓存、增量扫描及曲库搜索/排序/排除恢复。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.34 增加四类音频候选扫描与真实容器/编码检查、WAV UTF-8 INFO 补充读取；0.0.33 将曲库行整理放到后台并修复恢复/自然切歌边界；保留当前队列/歌曲/进度的独立恢复，默认暂停且按需打开音频；保留本地歌词、原生列表交互与悬浮当前队列；保留 0.0.21 保存列表和原生导航侧栏，SQLite v6；保留按需音频后端、当前队列、多目录授权、离线缓存、增量扫描及曲库搜索/排序/排除恢复。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -14,7 +14,7 @@
 - `MusicLibraryService` actor 统一多来源操作，给每个来源建立 scoped `SQLiteLibraryIndex` / `IndexedLibraryService`，复用既有授权、元数据读取及增量事务。多选逐来源提交，失败继续其他来源，取消仅回滚未完成来源；恢复读取已提交快照，忽略旧进度。
 - 状态先检查已知卷是否挂载，再解析授权和检查根目录可读性；离线、需要授权、更新未完成分别保留缓存。离线/失权来源不执行扫描删除；数据库错误继续抛出，不归为授权错误。过期书签刷新不重新提取标签。重复及上下层重叠目录按解析符号链接后的路径拒绝；同标题不自动去重。
 - `LibraryFolderService` 是 actor，协调书签解析、授权、扫描与保存。每次成功获取 security scope 都用 `defer` 配对释放；跨后台扫描持有访问权。
-- `FLACFolderScanner` 在 detached task 中递归枚举，显式传递取消；按扩展名计数，返回排序后的相对路径曲目列表与大小/修改时间指纹，跳过隐藏项、包和符号链接。不把失效根目录误判为 0 首，子项目失败可跳过并统计。
+- `AudioFolderScanner` 在 detached task 中递归枚举，显式传递取消；按扩展名计数，返回排序后的相对路径曲目列表与大小/修改时间指纹，跳过隐藏项、包和符号链接。不把失效根目录误判为 0 首，子项目失败可跳过并统计。
 - `SecurityScopedFolderAccess` 创建只读、app-scoped security bookmark，恢复时不弹系统 UI、不自动挂载卷。过期书签在有效授权内重新生成。
 - `FolderBookmarkStore` 保留旧版本授权文件的兼容读取。0.0.5 起 `IndexedLibraryService` 首次迁入 SQLite，以后优先恢复数据库中的书签和曲目；旧文件不再写入。原 `LibraryFolderService` 保留为基础目录访问实现和测试入口，不作为新应用启动的权威曲库来源。
 - `JunToneTests` 对扫描、文件持久化、服务的访问生命周期和模型的异步状态做自动化测试；涉及系统授权的真实端到端测试另用沙盒 GUI 完成。
@@ -241,3 +241,12 @@ WelcomeView.rebuildRows 只提交 LibraryRowsModel 请求，不再同步排序�
 模型去重未变请求、取消旧请求，并用 requestID 阻止忽略取消的迟到结果。纯排序期间保留同上下文有效行，来源/筛选/revision 变化先清理旧行；完成后推进 resultRevision，视图只在该边界按最终身份收拢选择；原生表格对准备中空行的延迟选择回调不回写绑定。小型进度指示位于原搜索栏，错误就地显示，重试相同条件可再次执行。没有全局锁、主线程等待或虚构进度百分比。
 
 PlaybackModel 的未加载恢复清零分支排除 isLoading；实际加载中的停止仍由 engine.stop 释放访问权。自然结束对副本 advance，取得下一首授权后才提交 queue，未取得时保留结束歌曲和原顺序；避免持久化从未开始播放的离线身份。来源映射缺失使用 sourceUnavailable，区别于文件访问层真正的 accessDenied；离线时不误导用户按签名异常步骤退出重开。
+
+
+## 多格式扫描与解码边界（0.0.34）
+
+AudioFolderScanner 按 SupportedAudioFormat 候选扩展名扫描四类音频，数量统一为 audioCount；指纹、取消、进度与事务逻辑复用。SupportedAudioFormat 使用 AudioFile 的真实 FileFormat / DataFormat 交叉检查容器与编码；NativeTrackMetadataReader 和 PCMFileReader 复用该入口。元数据错误仍生成警告回退，播放拒绝损坏或伪扩展名；新增格式不需要 SQLite v6 或会话 JSON v1 迁移。
+
+WAVInfoMetadata 仅补充 RIFF/WAVE 中严格 UTF-8 的 INAM/IART/IPRD：先核对长度，seek 跳过 data，每个顶层块检查取消，累计 INFO 不超过 1 MiB、顶层块不超过 4,096。CSET 存在时交回系统；非 UTF-8 文本不猜编码。已由系统其他来源取得的字段不覆盖；系统 INFO 字段可由同一原始 UTF-8 文本校正。异常记录标签警告，不改变音频解码。RIFX/RF64 的补充标签解析不在此实现内，仍沿用原生结果。
+
+自动化生成 CBR/VBR、PCM16/24、AAC/ALAC，调用实际原生引擎；LAME 只用于开发夹具，不进入应用 Target。应用仍仅依赖 Apple 系统框架，播放器的三块缓冲、时钟与生命周期没有替换。

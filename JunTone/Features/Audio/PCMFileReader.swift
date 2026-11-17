@@ -14,6 +14,7 @@ final class PCMFileReader {
     private var tailPosition: AVAudioFramePosition?
 
     init(_ lease: ScopedAudioFile) throws {
+        _ = try SupportedAudioFormat.inspect(lease.url)
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: lease.url, commonFormat: .pcmFormatFloat32, interleaved: false) }
         catch { throw PlaybackError.cannotDecode }

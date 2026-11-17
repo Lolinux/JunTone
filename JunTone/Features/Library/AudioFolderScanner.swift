@@ -8,7 +8,7 @@ struct LibraryTrack: Identifiable, Codable, Equatable, Sendable {
 }
 
 struct FolderScanResult: Equatable, Sendable {
-    let flacCount: Int
+    let audioCount: Int
     let skippedItemCount: Int
     var tracks: [LibraryTrack] = []
     var fingerprints: [String: LibraryFileFingerprint] = [:]
@@ -32,7 +32,7 @@ extension FolderScanning {
     }
 }
 
-struct FLACFolderScanner: FolderScanning {
+struct AudioFolderScanner: FolderScanning {
     func scan(_ url: URL) async throws -> FolderScanResult {
         try await scan(url, progress: nil)
     }
@@ -111,7 +111,7 @@ struct FLACFolderScanner: FolderScanning {
                     // URL enumeration does not descend into symbolic links.
                     continue
                 }
-                if values.isRegularFile == true && file.pathExtension.lowercased() == "flac" {
+                if values.isRegularFile == true && SupportedAudioFormat.candidate(file) != nil {
                     count += 1
                     let relative = file.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
                     tracks.append(LibraryTrack(relativePath: relative))
@@ -124,6 +124,6 @@ struct FLACFolderScanner: FolderScanning {
         try Task.checkCancellation()
         tracks.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
         report(FolderEnumerationUpdate(found: count, visited: visited))
-        return FolderScanResult(flacCount: count, skippedItemCount: skipped, tracks: tracks, fingerprints: fingerprints)
+        return FolderScanResult(audioCount: count, skippedItemCount: skipped, tracks: tracks, fingerprints: fingerprints)
     }
 }

@@ -38,7 +38,7 @@ struct MusicLibrarySnapshot: Equatable, Sendable {
     func summary(excluded: Bool) -> LibraryFolderSummary? {
         guard !folders.isEmpty else { return nil }
         let items = tracks.filter { excludedIDs.contains($0.id) == excluded }
-        return LibraryFolderSummary(name: "音乐库", scan: FolderScanResult(flacCount: items.count, skippedItemCount: 0, tracks: items), indexedMetadata: metadata, indexRevision: revision)
+        return LibraryFolderSummary(name: "音乐库", scan: FolderScanResult(audioCount: items.count, skippedItemCount: 0, tracks: items), indexedMetadata: metadata, indexRevision: revision)
     }
     var playbackBookmarks: [String: Data] {
         Dictionary(uniqueKeysWithValues: folders.filter { $0.state.canPlay }.map { ($0.id, $0.bookmark) })

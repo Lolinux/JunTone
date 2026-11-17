@@ -28,7 +28,7 @@ actor MusicLibraryService: MusicLibraryServing {
     private let legacy: any FolderBookmarkStoring
     private let volumes: any MountedVolumesProviding
 
-    init(index: SQLiteLibraryIndex, access: any FolderAccessProviding = SecurityScopedFolderAccess(), scanner: any FolderScanning = FLACFolderScanner(), metadata: any TrackMetadataProviding = TrackMetadataService(), legacy: any FolderBookmarkStoring = FolderBookmarkStore(), volumes: any MountedVolumesProviding = MountedVolumes()) {
+    init(index: SQLiteLibraryIndex, access: any FolderAccessProviding = SecurityScopedFolderAccess(), scanner: any FolderScanning = AudioFolderScanner(), metadata: any TrackMetadataProviding = TrackMetadataService(), legacy: any FolderBookmarkStoring = FolderBookmarkStore(), volumes: any MountedVolumesProviding = MountedVolumes()) {
         self.index = index; self.access = access; self.scanner = scanner
         self.metadata = metadata; self.legacy = legacy; self.volumes = volumes
     }
