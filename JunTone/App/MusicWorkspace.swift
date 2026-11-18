@@ -14,8 +14,15 @@ final class MusicWorkspace {
     let playlists: PlaylistModel
     let lyrics: LyricsModel
     var pendingFolderAdd = false
-    var isQueueVisible = false
-    var isLyricsVisible = false
+    let layout = WorkspaceLayoutModel()
+    var isQueueVisible: Bool {
+        get { layout.value.panel == .queue }
+        set { if newValue { layout.setPanel(.queue) } else if isQueueVisible { layout.setPanel(nil) } }
+    }
+    var isLyricsVisible: Bool {
+        get { layout.value.panel == .lyrics }
+        set { if newValue { layout.setPanel(.lyrics) } else if isLyricsVisible { layout.setPanel(nil) } }
+    }
     @ObservationIgnored private var observers: [AnyCancellable] = []
 
     func restorePlaybackIfReady() {

@@ -65,8 +65,16 @@ final class AudioFormatIntegrationTests: XCTestCase {
             let frozen = await engine.snapshot(); XCTAssertEqual(paused.position, frozen.position, accuracy: 0.001)
             let seek = try await engine.seek(to: loaded.duration / 2)
             XCTAssertEqual(seek.state, .paused)
-            _ = try await engine.play(); try await Task.sleep(for: .milliseconds(40))
-            let resumed = await engine.snapshot(); XCTAssertEqual(resumed.state, .playing)
+            let playing = try await engine.play(); XCTAssertEqual(playing.state, .playing)
+            // Wait for actual rendering, not a fixed 40ms device-latency guess.
+            // The very short FLAC can already have ended by the first callback.
+            let deadline = ContinuousClock.now + .seconds(2)
+            var resumed = await engine.snapshot()
+            while resumed.position <= seek.position && resumed.state == .playing && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+                resumed = await engine.snapshot()
+            }
+            XCTAssertTrue([.playing, .ended].contains(resumed.state))
             XCTAssertGreaterThan(resumed.position, seek.position)
             let stopped = await engine.stop(); XCTAssertEqual(stopped.position, 0)
         }

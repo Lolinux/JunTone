@@ -39,7 +39,7 @@ struct PlaybackQueuePanel: View {
                     }
                 }
         }
-        .frame(width: 320).frame(maxHeight: maximumHeight, alignment: .top)
+        .frame(maxWidth: .infinity).frame(maxHeight: maximumHeight, alignment: .top)
     }
 
 }

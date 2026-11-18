@@ -345,3 +345,12 @@ Apple [pasteboardWriterForRow](https://developer.apple.com/documentation/appkit/
 WAV 的本机原始 INFO 字节为有效 UTF-8，系统元数据字符串却为乱码，且 IPRD 未暴露为专辑。WAVInfoMetadata 直接从有界 RIFF INFO 取严格 UTF-8，补充原字段；16/24 位标题/艺术家/专辑、CSET 在 INFO 后出现、旧编码回退、超限/截断与取消均有回归。不推断系统在所有系统版本或所有 WAV 中都存在同一问题。
 
 全部 328 项测试通过、无跳过，其中新增 14 项覆盖容器/编码、完整实际解码与末尾后跳转、标签/封面回退、混合索引/搜索/增量复用/保存列表、实际引擎控制、跨格式自然切歌及 MP3 恢复。测试生成媒体在临时目录，不入库；UI 正向样本为七种生成信号。初始化预研缓存的 FFmpeg CBR MP3 起播成功但末尾失败：独立检查末帧需 522 字节而只剩 368 字节，HTTP 源报告与本地相同的 319,488 字节；它属于截断负样本，不计为真实 MP3 全程通过。补充生成 MP3 中部截断回归保持读取失败，不能把 EOF 错误当成自然结束。真实 FLAC 日常库与生成样本的结论分开，完整步骤见 VALIDATION。
+
+
+## 基础布局恢复证据（2026-11-18，0.0.35）
+
+Apple [NavigationSplitView](https://developer.apple.com/documentation/swiftui/navigationsplitview) 说明列宽为偏好，系统可根据约束调整；本轮保留原生导航，通过公开 NSSplitView API 恢复已保存宽度。[NSSplitView](https://developer.apple.com/documentation/appkit/nssplitview) 的 arrangedSubviews 是实际分栏，可能只是 subviews 的子集且顺序不同。正常应用本机确实含额外装饰视图，最初误用 subviews 导致宽度恢复仍为160点；调试尝试还出现一次索引越界。最终按 arrangedSubviews 定位，并在排队回调执行前重新检查，正常应用已恢复190点；原生测试加入前置装饰视图后通过。没有依赖私有类名或替换系统 delegate。
+
+窗口尺寸/位置采用 AppKit 的 [setFrameAutosaveName](https://developer.apple.com/documentation/appkit/nswindow/setframeautosavename(_:)) 机制；已有名称沿用，没有名称时提供稳定名称。面板尺寸与显隐属于独立应用偏好，限制有限值和范围；显示空间收缩不修改偏好。悬浮调整与音频/曲库模型没有新调用链。
+
+本轮新增9项布局测试，全套337项通过。中途原有多格式控制测试的40ms固定等待未等到渲染回调，位置还等于跳转位置，改为最多2秒等待真实位置推进；保留播放状态/前进断言，并允许极短FLAC在观察时已自然结束，不更改生产音频后端。正常沙盒与真实FLAC的交互、恢复及人工拖动结论在 VALIDATION 分开记录。

@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.34 增加四类音频候选扫描与真实容器/编码检查、WAV UTF-8 INFO 补充读取；0.0.33 将曲库行整理放到后台并修复恢复/自然切歌边界；保留当前队列/歌曲/进度的独立恢复，默认暂停且按需打开音频；保留本地歌词、原生列表交互与悬浮当前队列；保留 0.0.21 保存列表和原生导航侧栏，SQLite v6；保留按需音频后端、当前队列、多目录授权、离线缓存、增量扫描及曲库搜索/排序/排除恢复。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.35 增加独立基础布局偏好、原生导航宽度适配和有界悬浮面板调整；0.0.34 增加四类音频候选扫描与真实容器/编码检查、WAV UTF-8 INFO 补充读取；0.0.33 将曲库行整理放到后台并修复恢复/自然切歌边界；保留当前队列/歌曲/进度的独立恢复，默认暂停且按需打开音频；保留本地歌词、原生列表交互与悬浮当前队列；保留 0.0.21 保存列表和原生导航侧栏，SQLite v6；保留按需音频后端、当前队列、多目录授权、离线缓存、增量扫描及曲库搜索/排序/排除恢复。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -250,3 +250,12 @@ AudioFolderScanner 按 SupportedAudioFormat 候选扩展名扫描四类音频，
 WAVInfoMetadata 仅补充 RIFF/WAVE 中严格 UTF-8 的 INAM/IART/IPRD：先核对长度，seek 跳过 data，每个顶层块检查取消，累计 INFO 不超过 1 MiB、顶层块不超过 4,096。CSET 存在时交回系统；非 UTF-8 文本不猜编码。已由系统其他来源取得的字段不覆盖；系统 INFO 字段可由同一原始 UTF-8 文本校正。异常记录标签警告，不改变音频解码。RIFX/RF64 的补充标签解析不在此实现内，仍沿用原生结果。
 
 自动化生成 CBR/VBR、PCM16/24、AAC/ALAC，调用实际原生引擎；LAME 只用于开发夹具，不进入应用 Target。应用仍仅依赖 Apple 系统框架，播放器的三块缓冲、时钟与生命周期没有替换。
+
+
+## 基础布局偏好（0.0.35）
+
+WorkspaceLayout 仅保存 sidebarVisible、sidebarWidth、queueWidth、lyricsWidth 和一个可空的互斥 panel 枚举，版本1；WorkspaceLayoutModel 是主 actor 的可观察状态，WorkspaceLayoutPreferences 用应用 UserDefaults 的独立键读写 JSON。保存前统一限制尺寸/有限值，未变化不写；损坏/未知版本加载回退且不主动覆盖。布局不含歌曲/书签，不触发曲库整理、SQL 或音频命令。
+
+MusicWorkspace 的两个面板显隐属性转发到同一个 panel，避免恢复时同时打开两者。WelcomeView 绑定 NavigationSplitView 列可见性，在 detail 的 GeometryReader 上覆盖 ResizableMusicPanel；其左边缘手势在本地状态预览，松手才提交偏好，可通过无障碍 Increment/Decrement 调整。显示宽度受当前可用空间约束，但不回写偏好；队列高度仍按原规则，歌词仍占可用高度。
+
+NativeSidebarLayoutObserver 保留原生 NavigationSplitView，只用 NSSplitView 的 arrangedSubviews 定位实际栏和分隔线，排除装饰子视图。排队恢复执行前重新核对当前挂载/可见/索引；只对同窗口分隔线附近的实际鼠标拖动保存宽度，忽略恢复与窗口被动收缩。MainWindowFrameObserver 沿用系统已有 frameAutosaveName，无名称时配置固定名称，由 AppKit 独立管理窗口位置/尺寸。适配器不替换系统 delegate、不重投鼠标事件、不更改全局输入设置。

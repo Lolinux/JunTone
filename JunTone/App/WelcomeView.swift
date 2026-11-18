@@ -41,7 +41,10 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            NavigationSplitView {
+            NavigationSplitView(columnVisibility: Binding(
+                get: { workspace.layout.value.sidebarVisible ? .all : .detailOnly },
+                set: { workspace.layout.setSidebarVisible($0 != .detailOnly) }
+            )) {
                 PlaylistSidebar(workspace: workspace, selection: $destination, create: newPlaylist,
                                 rename: { playlistEditor = .rename($0) }, delete: { pendingPlaylistDeletion = $0 })
             } detail: {
@@ -54,25 +57,23 @@ struct WelcomeView: View {
                         libraryPane.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .overlay(alignment: .topTrailing) {
-                    Group {
-                        if workspace.isLyricsVisible {
-                            LyricsPanel(model: workspace.lyrics, playback: playback) { workspace.isLyricsVisible = false }
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)) }
-                                .shadow(color: .black.opacity(0.15), radius: 14, y: 5).padding(12)
-                                .transition(.opacity)
-                        } else if workspace.isQueueVisible {
-                            PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)) }
-                                .shadow(color: .black.opacity(0.15), radius: 14, y: 5)
-                                .padding(12)
-                                .transition(.opacity)
+                .overlay {
+                    GeometryReader { geometry in
+                        Group {
+                            if workspace.isLyricsVisible {
+                                ResizableMusicPanel(layout: workspace.layout, panel: .lyrics, availableWidth: max(0, geometry.size.width - 24)) {
+                                    LyricsPanel(model: workspace.lyrics, playback: playback) { workspace.isLyricsVisible = false }
+                                }
+                            } else if workspace.isQueueVisible {
+                                ResizableMusicPanel(layout: workspace.layout, panel: .queue, availableWidth: max(0, geometry.size.width - 24)) {
+                                    PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
+                                }
+                            }
                         }
-                    }.animation(.easeOut(duration: 0.14), value: workspace.isQueueVisible)
+                        .frame(maxHeight: max(0, geometry.size.height - 24), alignment: .top)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
@@ -80,6 +81,7 @@ struct WelcomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
+        .background(MainWindowFrameObserver().frame(width: 0, height: 0))
         .task {
             library.restoreIfNeeded()
             workspace.playlists.restoreIfNeeded()

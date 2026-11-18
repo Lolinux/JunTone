@@ -45,7 +45,9 @@ struct PlaylistSidebar: View {
             }.buttonStyle(.borderless).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 .disabled(workspace.playlists.isWorking)
         }
-        .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 250)
+        .frame(minWidth: 160, idealWidth: workspace.layout.value.sidebarWidth, maxWidth: 280)
+        .navigationSplitViewColumnWidth(min: 160, ideal: workspace.layout.value.sidebarWidth, max: 280)
+        .background(NativeSidebarLayoutObserver(layout: workspace.layout).frame(width: 0, height: 0))
         .accessibilityIdentifier("music-navigation")
     }
 }

@@ -17,6 +17,16 @@ struct JunToneApp: App {
         }
         .defaultSize(width: 960, height: 640)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .sidebar) {
+                if let workspace {
+                    Button(workspace.isLyricsVisible ? "隐藏歌词" : "显示歌词") { workspace.isLyricsVisible.toggle() }
+                    Button(workspace.isQueueVisible ? "隐藏播放队列" : "显示播放队列") { workspace.isQueueVisible.toggle() }
+                    Divider()
+                    Button("恢复默认布局") { workspace.layout.reset() }
+                }
+            }
+        }
         Window("音乐文件夹", id: "music-folders") {
             if let workspace { MusicFolderManager(workspace: workspace) }
             else { Color.clear }

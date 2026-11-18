@@ -47,7 +47,7 @@ struct LyricsPanel: View {
                 }.padding(12)
             }
         }
-        .frame(width: 360).frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: pickerIsFolder ? [.folder] : [UTType(filenameExtension: "lrc") ?? .data]) { result in
             switch result {
             case .success(let url):
