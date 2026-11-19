@@ -10,19 +10,29 @@ struct TrackMetadata: Equatable, Sendable {
     let album: String?
     let artwork: Data?
     let hasReadWarning: Bool
+    let albumArtist: String?
+    let discNumber: Int?
+    let trackNumber: Int?
 
-    init(title: String? = nil, artist: String? = nil, album: String? = nil, artwork: Data? = nil, hasReadWarning: Bool = false) {
+    init(title: String? = nil, artist: String? = nil, album: String? = nil, artwork: Data? = nil, hasReadWarning: Bool = false,
+         albumArtist: String? = nil, discNumber: Int? = nil, trackNumber: Int? = nil) {
         self.title = Self.cleaned(title)
         self.artist = Self.cleaned(artist)
         self.album = Self.cleaned(album)
         self.artwork = artwork
         self.hasReadWarning = hasReadWarning
+        self.albumArtist = Self.cleaned(albumArtist)
+        self.discNumber = discNumber.flatMap { $0 > 0 ? $0 : nil }
+        self.trackNumber = trackNumber.flatMap { $0 > 0 ? $0 : nil }
     }
 
     func displayTitle(for track: LibraryTrack) -> String { title ?? track.title }
     var displayArtist: String { artist ?? "未知艺术家" }
     var displayAlbum: String { album ?? "未知专辑" }
-    var byteCost: Int { (title?.utf8.count ?? 0) + (artist?.utf8.count ?? 0) + (album?.utf8.count ?? 0) + (artwork?.count ?? 0) + 1 }
+    var byteCost: Int {
+        let text = [title, artist, album, albumArtist].reduce(0) { $0 + ($1?.utf8.count ?? 0) }
+        return text + (artwork?.count ?? 0) + 1
+    }
 
     private static func cleaned(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
@@ -46,6 +56,9 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
         var title: String?
         var artist: String?
         var album: String?
+        var albumArtist: String?
+        var discNumber: Int?
+        var trackNumber: Int?
         var artwork: Data?
         var warning = false
         var nativeInfoFields: Set<String> = []
@@ -75,6 +88,23 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
                         artwork = thumbnails.image(from: data)
                         if artwork == nil { warning = true }
                     }
+                case "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "TPE2", "TP2", "AART":
+                    if albumArtist == nil, let value = try await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                        albumArtist = value
+                    }
+                case "DISCNUMBER", "DISC", "TPOS", "TPA", "DISK", "TRACKNUMBER", "TRACK", "TRCK", "TRK", "TRKN":
+                    let isDisc = field == "DISCNUMBER" || field == "DISC" || field == "TPOS" || field == "TPA" || field == "DISK"
+                    guard (isDisc ? discNumber : trackNumber) == nil else { continue }
+                    let number: Int?
+                    if (field == "DISK" || field == "TRKN"), let data = try await item.load(.dataValue),
+                       data.count == 6 || data.count == 8 {
+                        number = data.dropFirst(2).prefix(2).reduce(0) { ($0 << 8) | Int($1) }
+                    } else {
+                        number = Self.parseNumber(try await item.load(.stringValue))
+                    }
+                    if let number, number > 0 {
+                        if isDisc { discNumber = number } else { trackNumber = number }
+                    }
                 default: break
                 }
             } catch {
@@ -95,7 +125,15 @@ actor NativeTrackMetadataReader: TrackMetadataReading {
         }
         try Task.checkCancellation()
         if warning { AppLog.metadata.warning("Some embedded metadata could not be read") }
-        return TrackMetadata(title: title, artist: artist, album: album, artwork: artwork, hasReadWarning: warning)
+        return TrackMetadata(title: title, artist: artist, album: album, artwork: artwork, hasReadWarning: warning,
+                             albumArtist: albumArtist, discNumber: discNumber, trackNumber: trackNumber)
+    }
+
+    private static func parseNumber(_ raw: String?) -> Int? {
+        guard let raw,
+              let first = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first,
+              let number = Int(first.trimmingCharacters(in: .whitespacesAndNewlines)), number > 0 else { return nil }
+        return number
     }
 }
 

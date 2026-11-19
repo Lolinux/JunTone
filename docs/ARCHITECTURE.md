@@ -266,3 +266,9 @@ NativeSidebarLayoutObserver 保留原生 NavigationSplitView，只用 NSSplitVie
 PlaybackIndicator 位于 Shared，只将 PlaybackState 映射到系统符号和无障碍文字，不控制音频或持久化。MusicLibraryTable、PlaylistTable 与 QueueTable 传递完整状态；不再把所有非 playing 映射为 pause。NativeSongCell 原位更新标记/tooltip，保存列表只刷新序号列，队列的去重条件纳入完整状态并仅刷新旧/新当前行。播放时钟的 position 变化不会增加重载；选择、封面和当前身份仍独立。
 
 开发用 Research/AcceptanceProbe 编译生产源码以验证文件/标签、全程有界解码、实际引擎控制、索引/增量/搜索/列表及可选连续播放。输入manifest、媒体和输出报告不入库；其直接访问/开发引用不证明正常沙盒权限，后者由独立正常应用和系统选择框验证。新探针不属于App Target，不改变运行依赖。
+
+## v0.2 曲库浏览
+
+`LibraryCatalogBuilder` 在后台从当前 `MusicLibrarySnapshot` 派生专辑、艺术家和成员身份集合，按来源选择和曲库修订发布。专辑详情和精确筛选复用原生曲库表格、后台行整理和播放入口。专辑播放独立使用标准曲序建立队列。SQLite 聚合搜索增加专辑原文的参数化匹配。
+
+SQLite v7 事务添加专辑艺术家、碟号、曲序和补读列。恢复只迁移表结构，保留旧缓存。更新音乐库读取标记为待补充的旧条目；此后缺失标签与已存在标签都可按指纹复用，读警告沿用既有重试规则。

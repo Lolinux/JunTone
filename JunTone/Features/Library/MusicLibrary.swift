@@ -30,6 +30,7 @@ struct MusicLibrarySnapshot: Equatable, Sendable {
     var tracks: [LibraryTrack] = []
     var metadata: [String: TrackMetadata] = [:]
     var excludedIDs: Set<String> = []
+    var pendingAlbumTagCount = 0
     var revision: String { folders.map { "\($0.id):\($0.revision)" }.joined(separator: "|") }
     var summary: LibraryFolderSummary? {
         guard !folders.isEmpty else { return nil }

@@ -49,7 +49,8 @@ final class TrackMetadataTests: XCTestCase {
     func testNativeFLACReadsTagsAndDownsampledArtwork() async throws {
         let root = try directory()
         let url = root.appending(path: "fallback.flac")
-        try MetadataTestFixtures.writeFLAC(to: url, tags: ["TITLE": " 标题测试 ", "ARTIST": "艺术家测试", "ALBUM": "专辑测试"], artwork: MetadataTestFixtures.image())
+        try MetadataTestFixtures.writeFLAC(to: url, tags: ["TITLE": " 标题测试 ", "ARTIST": "艺术家测试", "ALBUM": "专辑测试",
+            "ALBUMARTIST": "专辑艺术家", "DISCNUMBER": "02/3", "TRACKNUMBER": " 10/12 "], artwork: MetadataTestFixtures.image())
         let asset = AVURLAsset(url: url)
         let common = try await asset.load(.commonMetadata)
         XCTAssertTrue(common.isEmpty, "Fixture must exercise the FLAC raw metadata path")
@@ -57,6 +58,9 @@ final class TrackMetadataTests: XCTestCase {
         XCTAssertEqual(value.title, "标题测试")
         XCTAssertEqual(value.artist, "艺术家测试")
         XCTAssertEqual(value.album, "专辑测试")
+        XCTAssertEqual(value.albumArtist, "专辑艺术家")
+        XCTAssertEqual(value.discNumber, 2)
+        XCTAssertEqual(value.trackNumber, 10)
         XCTAssertFalse(value.hasReadWarning)
         let data = try XCTUnwrap(value.artwork)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))

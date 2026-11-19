@@ -66,7 +66,8 @@ actor IndexedLibraryService: LibraryFolderServing {
         for track in tracks {
             try Task.checkCancellation()
             if let fingerprint = scan.fingerprints[track.id], fingerprint == previous?.scan.fingerprints[track.id],
-               let value = previous?.indexedMetadata?[track.id], !value.hasReadWarning {
+               let value = previous?.indexedMetadata?[track.id], !value.hasReadWarning,
+               previous?.pendingAlbumTags.contains(track.id) == false {
                 reused[track.id] = value
             } else { pending.append(track) }
         }

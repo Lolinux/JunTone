@@ -9,10 +9,28 @@ struct LibraryTableRow: Identifiable, Equatable, Sendable {
     var title: String { metadata.displayTitle(for: track) }
     var artist: String { metadata.displayArtist }
     var album: String { metadata.displayAlbum }
+    var sequence: LibraryTrackSequence { LibraryTrackSequence(disc: metadata.discNumber ?? 1, track: metadata.trackNumber) }
+    var sequenceLabel: String {
+        guard let track = metadata.trackNumber else { return "—" }
+        if let disc = metadata.discNumber { return "\(disc)-\(track)" }
+        return String(track)
+    }
+}
+
+struct LibraryTrackSequence: Comparable, Sendable {
+    let disc: Int
+    let track: Int?
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        if lhs.disc != rhs.disc { return lhs.disc < rhs.disc }
+        guard let left = lhs.track else { return false }
+        return rhs.track.map { left < $0 } ?? true
+    }
 }
 
 enum LibraryTableData {
     static let titleOrder = KeyPathComparator(\LibraryTableRow.title, comparator: .localizedStandard)
+    static let sequenceOrder = KeyPathComparator(\LibraryTableRow.sequence)
 
     static func rows(_ tracks: [LibraryTrack], in library: MusicLibrarySnapshot, order: [KeyPathComparator<LibraryTableRow>]) -> [LibraryTableRow] {
         unsortedRows(tracks, in: library).sorted(using: comparators(order))
@@ -28,7 +46,8 @@ enum LibraryTableData {
 
     static func comparators(_ order: [KeyPathComparator<LibraryTableRow>]) -> [KeyPathComparator<LibraryTableRow>] {
         // Stable ties make results independent of source insertion or SQL order.
-        order + [
+        let titleFallback = order.first?.keyPath == \LibraryTableRow.sequence ? [titleOrder] : []
+        return order + titleFallback + [
             KeyPathComparator(\.artist, comparator: .localizedStandard),
             KeyPathComparator(\.album, comparator: .localizedStandard),
             KeyPathComparator(\.source, comparator: .localizedStandard),

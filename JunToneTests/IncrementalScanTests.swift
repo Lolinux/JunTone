@@ -182,6 +182,42 @@ final class IncrementalScanTests: XCTestCase {
         let reopened = try requireIndexed(try await index.load())
         XCTAssertTrue(reopened.scan.tracks.isEmpty)
     }
+
+    func testLegacyAlbumTagsBackfillOnceWithoutChangingTrackIdentity() async throws {
+        let root = try directory()
+        let song = root.appending(path: "曲目.flac")
+        try MetadataTestFixtures.writeFLAC(to: song, tags: ["TITLE": "曲目", "ALBUM": "合辑", "ALBUMARTIST": "群星", "DISCNUMBER": "2", "TRACKNUMBER": "10"])
+        let index = SQLiteLibraryIndex(fileURL: root.appending(path: "index.sqlite"))
+        var cached = indexFixture(paths: [song.lastPathComponent])
+        let access = IncrementalAccess(root: root)
+        cached = LibraryFolderSummary(name: root.lastPathComponent,
+                                      scan: FolderScanResult(audioCount: 1, skippedItemCount: 0, tracks: cached.scan.tracks,
+                                                             fingerprints: [song.lastPathComponent: try XCTUnwrap(LibraryFileFingerprint.read(song))]),
+                                      bookmarkData: try access.createBookmark(for: root),
+                                      indexedMetadata: [song.lastPathComponent: TrackMetadata(title: "曲目", album: "合辑")],
+                                      pendingAlbumTags: [song.lastPathComponent])
+        _ = try await index.replace(cached)
+        let reader = IncrementalReader()
+        let service = service(root, index: index, reader: reader)
+        let restored = try requireIndexed(try await service.restore())
+        XCTAssertEqual(restored.pendingAlbumTags, [song.lastPathComponent])
+        let upgraded = try requireIndexed(try await service.rescan())
+        let reused = try requireIndexed(try await service.rescan())
+        let calls = await reader.calls
+        XCTAssertEqual(calls, [song.lastPathComponent])
+        XCTAssertEqual(upgraded.scanReport?.refreshed, 1)
+        XCTAssertEqual(reused.scanReport?.reused, 1)
+        XCTAssertEqual(upgraded.scan.tracks, restored.scan.tracks)
+        XCTAssertTrue(reused.pendingAlbumTags.isEmpty)
+        let tags = reused.indexedMetadata?[song.lastPathComponent]
+        XCTAssertEqual(tags?.trackNumber, 10)
+        XCTAssertEqual(tags?.discNumber, 2)
+        XCTAssertEqual(tags?.albumArtist, "群星")
+        let library = try await index.librarySnapshot()
+        XCTAssertEqual(library.pendingAlbumTagCount, 0)
+        let found = try await index.searchLibrary("合辑", revision: library.revision)
+        XCTAssertEqual(found, library.tracks)
+    }
 }
 
 private actor IncrementalProgress {

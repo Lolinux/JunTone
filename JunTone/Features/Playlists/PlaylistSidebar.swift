@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum MusicDestination: Hashable { case library, playlist(String) }
+enum MusicDestination: Hashable { case library, albums, artists, playlist(String) }
 
 struct PlaylistSidebar: View {
     let workspace: MusicWorkspace
@@ -14,6 +14,8 @@ struct PlaylistSidebar: View {
         List(selection: $selection) {
             Section("音乐库") {
                 Label("全部音乐", systemImage: "music.note.house").tag(MusicDestination.library)
+                Label("专辑", systemImage: "square.stack").tag(MusicDestination.albums)
+                Label("艺术家", systemImage: "music.mic").tag(MusicDestination.artists)
             }
             Section("播放列表") {
                 ForEach(workspace.playlists.playlists) { playlist in

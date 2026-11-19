@@ -8,6 +8,7 @@ struct LibraryFolderSummary: Equatable, Sendable {
     var indexRevision: String? = nil
     var restoredFromIndex = false
     var scanReport: LibraryScanReport? = nil
+    var pendingAlbumTags: Set<String> = []
 }
 
 struct LibraryScanReport: Equatable, Sendable {

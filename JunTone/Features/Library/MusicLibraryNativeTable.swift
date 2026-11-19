@@ -54,7 +54,7 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             guard let table else { return }
             applying = true
             defer { applying = false }
-            if !initialized || old.showSource != parent.showSource { configureColumns(table) }
+            if !initialized || old.showSource != parent.showSource || old.showSequence != parent.showSequence { configureColumns(table) }
             if table.sortDescriptors != descriptors(parent.sortOrder) { table.sortDescriptors = descriptors(parent.sortOrder) }
             if !initialized || rows != parent.rows {
                 let origin = scroll.contentView.bounds.origin
@@ -86,11 +86,14 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
         }
 
         private func configureColumns(_ table: NSTableView) {
-            let columns = [("title", "标题", 260.0), ("artist", "艺术家", 150.0), ("album", "专辑", 160.0)] + (parent.showSource ? [("source", "来源", 140.0)] : [])
+            let columns = [("title", "标题", 260.0), ("artist", "艺术家", 150.0), ("album", "专辑", 160.0)]
+                + (parent.showSequence ? [("sequence", "曲序", 64.0)] : [])
+                + (parent.showSource ? [("source", "来源", 140.0)] : [])
             for column in table.tableColumns where !columns.contains(where: { $0.0 == column.identifier.rawValue }) { table.removeTableColumn(column) }
             for (id, title, width) in columns where !table.tableColumns.contains(where: { $0.identifier.rawValue == id }) {
                 let column = NSTableColumn(identifier: .init(id))
-                column.title = title; column.width = width; column.minWidth = id == "title" ? 180 : 100
+                column.title = title; column.width = width; column.minWidth = id == "title" ? 180 : (id == "sequence" ? 50 : 100)
+                if id == "sequence" { column.maxWidth = 86 }
                 column.headerCell = LibraryHeaderCell(title, inset: id == "title" ? 64 : 6)
                 column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true, selector: #selector(NSString.localizedStandardCompare(_:)))
                 table.addTableColumn(column)
@@ -108,7 +111,12 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             }
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? LibraryTextCell ?? LibraryTextCell()
             cell.identifier = id
-            cell.configure(id.rawValue == "artist" ? value.artist : id.rawValue == "album" ? value.album : value.source + (value.state.canPlay ? "" : "（\(value.state.title)）"))
+            switch id.rawValue {
+            case "artist": cell.configure(value.artist)
+            case "album": cell.configure(value.album)
+            case "sequence": cell.configure(value.sequenceLabel)
+            default: cell.configure(value.source + (value.state.canPlay ? "" : "（\(value.state.title)）"))
+            }
             return cell
         }
         private var selected: Set<String> {
@@ -222,6 +230,7 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             ("title", LibraryTableData.titleOrder),
             ("artist", KeyPathComparator(\LibraryTableRow.artist, comparator: .localizedStandard)),
             ("album", KeyPathComparator(\LibraryTableRow.album, comparator: .localizedStandard)),
+            ("sequence", LibraryTableData.sequenceOrder),
             ("source", KeyPathComparator(\LibraryTableRow.source, comparator: .localizedStandard))
         ]
         private func descriptors(_ order: [KeyPathComparator<LibraryTableRow>]) -> [NSSortDescriptor] {

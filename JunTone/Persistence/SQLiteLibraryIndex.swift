@@ -53,7 +53,8 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 var tracks: [LibraryTrack] = []
                 var metadata: [String: TrackMetadata] = [:]
                 var fingerprints: [String: LibraryFileFingerprint] = [:]
-                try statement("SELECT relative_path, title, artist, album, artwork, warning, file_size, modified_at FROM tracks WHERE source_id=? ORDER BY position", database) { row in
+                var pendingAlbumTags: Set<String> = []
+                try statement("SELECT relative_path, title, artist, album, artwork, warning, file_size, modified_at, album_artist, disc_number, track_number, album_tags_pending FROM tracks WHERE source_id=? ORDER BY position", database) { row in
                     try bind(sourceID, to: 1, row, database)
                     while true {
                         try Task.checkCancellation()
@@ -68,10 +69,11 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                                   let fingerprint = LibraryFileFingerprint(size: sqlite3_column_int64(row, 6), modified: sqlite3_column_double(row, 7)) else { throw LibraryIndexError.invalidRecord }
                             fingerprints[path] = fingerprint
                         }
-                        metadata[path] = TrackMetadata(title: text(row, 1), artist: text(row, 2), album: text(row, 3), artwork: blob(row, 4), hasReadWarning: sqlite3_column_int(row, 5) != 0)
+                        metadata[path] = trackMetadata(row, startingAt: 1, albumFields: 8)
+                        if sqlite3_column_int(row, 11) != 0 { pendingAlbumTags.insert(path) }
                     }
                 }
-                return LibraryFolderSummary(name: root.0, scan: FolderScanResult(audioCount: tracks.count, skippedItemCount: 0, tracks: tracks, fingerprints: fingerprints), bookmarkData: root.1, indexedMetadata: metadata, indexRevision: root.2, restoredFromIndex: true)
+                return LibraryFolderSummary(name: root.0, scan: FolderScanResult(audioCount: tracks.count, skippedItemCount: 0, tracks: tracks, fingerprints: fingerprints), bookmarkData: root.1, indexedMetadata: metadata, indexRevision: root.2, restoredFromIndex: true, pendingAlbumTags: pendingAlbumTags)
             }
         }
     }
@@ -148,8 +150,8 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                     try check(sqlite3_step(row), expected: SQLITE_DONE, database)
                 }
                 var keys: [String: RomanizedSearchKey] = [:]
-                let conflict = expectedRevision == nil ? "" : " ON CONFLICT(source_id, relative_path) DO UPDATE SET title=excluded.title, display_title=excluded.display_title, artist=excluded.artist, album=excluded.album, artwork=excluded.artwork, warning=excluded.warning, position=excluded.position, title_pinyin=excluded.title_pinyin, title_initials=excluded.title_initials, artist_pinyin=excluded.artist_pinyin, artist_initials=excluded.artist_initials, file_size=excluded.file_size, modified_at=excluded.modified_at"
-                try statement("INSERT INTO tracks(relative_path, title, display_title, artist, album, artwork, warning, position, title_pinyin, title_initials, artist_pinyin, artist_initials, file_size, modified_at, source_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" + conflict, database) { row in
+                let conflict = expectedRevision == nil ? "" : " ON CONFLICT(source_id, relative_path) DO UPDATE SET title=excluded.title, display_title=excluded.display_title, artist=excluded.artist, album=excluded.album, artwork=excluded.artwork, warning=excluded.warning, position=excluded.position, title_pinyin=excluded.title_pinyin, title_initials=excluded.title_initials, artist_pinyin=excluded.artist_pinyin, artist_initials=excluded.artist_initials, file_size=excluded.file_size, modified_at=excluded.modified_at, album_artist=excluded.album_artist, disc_number=excluded.disc_number, track_number=excluded.track_number, album_tags_pending=excluded.album_tags_pending"
+                try statement("INSERT INTO tracks(relative_path, title, display_title, artist, album, artwork, warning, position, title_pinyin, title_initials, artist_pinyin, artist_initials, file_size, modified_at, source_id, album_artist, disc_number, track_number, album_tags_pending) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" + conflict, database) { row in
                     for (position, track) in summary.scan.tracks.enumerated() {
                         try Task.checkCancellation()
                         guard validPath(track.relativePath) else { throw LibraryIndexError.invalidRecord }
@@ -176,6 +178,10 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                             try check(sqlite3_bind_double(row, 14, fingerprint.modified), database)
                         }
                         try bind(sourceID, to: 15, row, database)
+                        try bind(value.albumArtist, to: 16, row, database)
+                        try bindNumber(value.discNumber, to: 17, row, database)
+                        try bindNumber(value.trackNumber, to: 18, row, database)
+                        try check(sqlite3_bind_int(row, 19, summary.pendingAlbumTags.contains(track.id) ? 1 : 0), database)
                         try check(sqlite3_step(row), expected: SQLITE_DONE, database)
                     }
                 }
@@ -231,7 +237,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         result.folders.append(MusicFolder(id: id, name: name, bookmark: bookmark, revision: revision, location: location, volumeID: text(row,5), state: state, trackCount: Int(sqlite3_column_int64(row,7))))
                     }
                 }
-                try statement("SELECT t.relative_path,t.source_id,t.title,t.artist,t.album,t.artwork,t.warning FROM tracks t JOIN library_root r ON t.source_id=r.id ORDER BY r.position,r.id,t.position", database) { row in
+                try statement("SELECT t.relative_path,t.source_id,t.title,t.artist,t.album,t.artwork,t.warning,t.album_artist,t.disc_number,t.track_number,t.album_tags_pending FROM tracks t JOIN library_root r ON t.source_id=r.id ORDER BY r.position,r.id,t.position", database) { row in
                     while true {
                         try Task.checkCancellation()
                         let status = sqlite3_step(row)
@@ -239,7 +245,8 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         guard status == SQLITE_ROW, let path = text(row,0), validPath(path), let source = text(row,1) else { throw LibraryIndexError.invalidRecord }
                         let track = LibraryTrack(relativePath: path, sourceID: source)
                         result.tracks.append(track)
-                        result.metadata[track.id] = TrackMetadata(title: text(row,2), artist: text(row,3), album: text(row,4), artwork: blob(row,5), hasReadWarning: sqlite3_column_int(row,6) != 0)
+                        result.metadata[track.id] = trackMetadata(row, startingAt: 2, albumFields: 7)
+                        if sqlite3_column_int(row, 10) != 0 { result.pendingAlbumTagCount += 1 }
                     }
                 }
                 try statement("SELECT source_id,relative_path FROM excluded_tracks", database) { row in
@@ -269,7 +276,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                     }
                 }
                 guard tokens.joined(separator: "|") == revision else { return [] }
-                return try statement("SELECT t.relative_path,t.source_id FROM tracks t JOIN library_root r ON t.source_id=r.id WHERE (instr(lower(display_title),lower(?1))>0 OR instr(lower(coalesce(artist,'未知艺术家')),lower(?1))>0 OR (?2<>'' AND (instr(title_pinyin,?2)>0 OR instr(title_initials,?2)>0 OR instr(artist_pinyin,?2)>0 OR instr(artist_initials,?2)>0))) AND EXISTS(SELECT 1 FROM excluded_tracks e WHERE e.source_id=t.source_id AND e.relative_path=t.relative_path)=?3 ORDER BY r.position,r.id,t.position", database) { row in
+                return try statement("SELECT t.relative_path,t.source_id FROM tracks t JOIN library_root r ON t.source_id=r.id WHERE (instr(lower(display_title),lower(?1))>0 OR instr(lower(coalesce(artist,'未知艺术家')),lower(?1))>0 OR instr(lower(coalesce(album,'')),lower(?1))>0 OR (?2<>'' AND (instr(title_pinyin,?2)>0 OR instr(title_initials,?2)>0 OR instr(artist_pinyin,?2)>0 OR instr(artist_initials,?2)>0))) AND EXISTS(SELECT 1 FROM excluded_tracks e WHERE e.source_id=t.source_id AND e.relative_path=t.relative_path)=?3 ORDER BY r.position,r.id,t.position", database) { row in
                     try bind(query.trimmingCharacters(in: .whitespacesAndNewlines), to: 1, row, database)
                     try bind(RomanizedSearchKey.query(query), to: 2, row, database)
                     try check(sqlite3_bind_int(row, 3, excludedOnly ? 1 : 0), database)
@@ -367,56 +374,73 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         defer { sqlite3_close(database) }
         try check(sqlite3_busy_timeout(database, 2000), database)
         try execute("PRAGMA foreign_keys=ON", database)
-        let version = try statement("PRAGMA user_version", database) { row -> Int32 in
-            try check(sqlite3_step(row), expected: SQLITE_ROW, database)
-            return sqlite3_column_int(row, 0)
-        }
-        guard version <= 6 else { throw LibraryIndexError.unsupportedVersion }
-        if version == 0 {
+        let version = try schemaVersion(database)
+        guard version <= 7 else { throw LibraryIndexError.unsupportedVersion }
+        if version < 7 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
-                try createSourceTables(database)
-                try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
-                try execute("INSERT INTO library_state VALUES(1, 0)", database)
-                try createExclusionTable(database)
-                try createPlaylistTables(database)
-                try execute("PRAGMA user_version=6", database)
-            }
-        } else if version < 4 {
-            try transaction(database, begin: "BEGIN IMMEDIATE") {
-                if version == 1 { try migrateSearchKeys(database) }
-                if version <= 2 {
-                    try execute("ALTER TABLE tracks ADD COLUMN file_size INTEGER", database)
-                    try execute("ALTER TABLE tracks ADD COLUMN modified_at REAL", database)
-                }
-                try execute("ALTER TABLE tracks RENAME TO tracks_legacy", database)
-                try execute("ALTER TABLE library_root RENAME TO library_root_legacy", database)
-                try createSourceTables(database)
-                try execute("INSERT INTO library_root(id,name,bookmark,revision,location,status,position) SELECT 'primary',name,bookmark,revision,'','unknown',0 FROM library_root_legacy", database)
-                try execute("INSERT INTO tracks SELECT relative_path,title,display_title,artist,album,artwork,warning,position,title_pinyin,title_initials,artist_pinyin,artist_initials,file_size,modified_at,'primary' FROM tracks_legacy", database)
-                try execute("DROP TABLE tracks_legacy", database)
-                try execute("DROP TABLE library_root_legacy", database)
-                try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
-                try execute("INSERT INTO library_state VALUES(1, 1)", database)
-                try Task.checkCancellation()
-                try createExclusionTable(database)
-                try createPlaylistTables(database)
-                try execute("PRAGMA user_version=6", database)
-            }
-        } else if version == 4 {
-            try transaction(database, begin: "BEGIN IMMEDIATE") {
-                try createExclusionTable(database)
-                try Task.checkCancellation()
-                try createPlaylistTables(database)
-                try execute("PRAGMA user_version=6", database)
-            }
-        } else if version == 5 {
-            try transaction(database, begin: "BEGIN IMMEDIATE") {
-                try createPlaylistTables(database)
-                try Task.checkCancellation()
-                try execute("PRAGMA user_version=6", database)
+                // A second index actor may have migrated while we waited for the lock.
+                let current = try schemaVersion(database)
+                guard current <= 7 else { throw LibraryIndexError.unsupportedVersion }
+                if current < 7 { try migrate(database, from: current) }
             }
         }
         return try body(database)
+    }
+
+    private func schemaVersion(_ database: OpaquePointer) throws -> Int32 {
+        try statement("PRAGMA user_version", database) { row in
+            try check(sqlite3_step(row), expected: SQLITE_ROW, database)
+            return sqlite3_column_int(row, 0)
+        }
+    }
+
+    private func migrate(_ database: OpaquePointer, from version: Int32) throws {
+        if version == 0 {
+            try createSourceTables(database)
+            try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
+            try execute("INSERT INTO library_state VALUES(1, 0)", database)
+        } else if version < 4 {
+            if version == 1 { try migrateSearchKeys(database) }
+            if version <= 2 {
+                try execute("ALTER TABLE tracks ADD COLUMN file_size INTEGER", database)
+                try execute("ALTER TABLE tracks ADD COLUMN modified_at REAL", database)
+            }
+            try execute("ALTER TABLE tracks RENAME TO tracks_legacy", database)
+            try execute("ALTER TABLE library_root RENAME TO library_root_legacy", database)
+            try createSourceTables(database)
+            try execute("INSERT INTO library_root(id,name,bookmark,revision,location,status,position) SELECT 'primary',name,bookmark,revision,'','unknown',0 FROM library_root_legacy", database)
+            try execute("INSERT INTO tracks SELECT relative_path,title,display_title,artist,album,artwork,warning,position,title_pinyin,title_initials,artist_pinyin,artist_initials,file_size,modified_at,'primary' FROM tracks_legacy", database)
+            try execute("DROP TABLE tracks_legacy", database)
+            try execute("DROP TABLE library_root_legacy", database)
+            try execute("CREATE TABLE library_state(id INTEGER PRIMARY KEY CHECK(id=1), legacy_checked INTEGER NOT NULL)", database)
+            try execute("INSERT INTO library_state VALUES(1, 1)", database)
+        }
+        if version < 5 { try createExclusionTable(database) }
+        if version < 6 { try createPlaylistTables(database) }
+        try execute("ALTER TABLE tracks ADD COLUMN album_artist TEXT", database)
+        try execute("ALTER TABLE tracks ADD COLUMN disc_number INTEGER", database)
+        try execute("ALTER TABLE tracks ADD COLUMN track_number INTEGER", database)
+        try execute("ALTER TABLE tracks ADD COLUMN album_tags_pending INTEGER NOT NULL DEFAULT 1", database)
+        try Task.checkCancellation()
+        try execute("PRAGMA user_version=7", database)
+    }
+
+    private func trackMetadata(_ row: OpaquePointer, startingAt column: Int32, albumFields: Int32) -> TrackMetadata {
+        TrackMetadata(title: text(row, column), artist: text(row, column + 1), album: text(row, column + 2),
+                      artwork: blob(row, column + 3), hasReadWarning: sqlite3_column_int(row, column + 4) != 0,
+                      albumArtist: text(row, albumFields), discNumber: positiveInteger(row, albumFields + 1),
+                      trackNumber: positiveInteger(row, albumFields + 2))
+    }
+
+    private func positiveInteger(_ row: OpaquePointer, _ column: Int32) -> Int? {
+        guard sqlite3_column_type(row, column) == SQLITE_INTEGER else { return nil }
+        let value = sqlite3_column_int64(row, column)
+        return value > 0 ? Int(exactly: value) : nil
+    }
+
+    private func bindNumber(_ value: Int?, to column: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
+        if let value { try check(sqlite3_bind_int64(row, column, Int64(value)), database) }
+        else { try check(sqlite3_bind_null(row, column), database) }
     }
 
     private func createExclusionTable(_ database: OpaquePointer) throws {

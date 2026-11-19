@@ -90,10 +90,18 @@ final class LibraryInteractionTests: XCTestCase {
         let url = try database()
         let index = SQLiteLibraryIndex(fileURL: url)
         _ = try await index.replace(indexFixture())
-        let before = try await index.librarySnapshot()
+        var before = try await index.librarySnapshot()
+        before.pendingAlbumTagCount = before.tracks.count
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE excluded_tracks; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, """
+            DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE excluded_tracks;
+            ALTER TABLE tracks DROP COLUMN album_artist;
+            ALTER TABLE tracks DROP COLUMN disc_number;
+            ALTER TABLE tracks DROP COLUMN track_number;
+            ALTER TABLE tracks DROP COLUMN album_tags_pending;
+            PRAGMA user_version=4;
+            """, nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let after = try await SQLiteLibraryIndex(fileURL: url).librarySnapshot()
         XCTAssertEqual(after, before)
@@ -137,7 +145,7 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
         XCTAssertEqual(sqlite3_column_int(row,0), 4)
         sqlite3_finalize(row)
-        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=6", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=7", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let after = try await index.load()
         XCTAssertEqual(after, before)
@@ -162,6 +170,32 @@ final class LibraryInteractionTests: XCTestCase {
         let library = MusicLibrarySnapshot(tracks: [a,b], metadata: [a.id: TrackMetadata(title: "Song", artist: "Z", album: "A"), b.id: TrackMetadata(title: "Song", artist: "A", album: "Z")])
         XCTAssertEqual(LibraryTableData.rows([a,b], in: library, order: [KeyPathComparator(\.artist)]).first?.id, b.id)
         XCTAssertEqual(LibraryTableData.rows([a,b], in: library, order: [KeyPathComparator(\.album)]).first?.id, a.id)
+    }
+
+    func testBrowsingCombinesCompilationAcrossSourcesAndSeparatesSameNameAlbums() throws {
+        let tracks = (0..<7).map { LibraryTrack(relativePath: "\($0).flac", sourceID: $0.isMultiple(of: 2) ? "a" : "b") }
+        let values = [
+            TrackMetadata(title: "尾曲", artist: "甲", album: "巡演", albumArtist: "群星", discNumber: 2, trackNumber: 1),
+            TrackMetadata(title: "第十曲", artist: "乙", album: "巡演", albumArtist: "群星", trackNumber: 10),
+            TrackMetadata(title: "第二曲", artist: "甲", album: "巡演", albumArtist: "群星", discNumber: 1, trackNumber: 2),
+            TrackMetadata(title: "序号缺失", artist: "乙", album: "巡演", albumArtist: "群星", discNumber: 2),
+            TrackMetadata(artist: "另一位", album: "巡演", trackNumber: 1),
+            TrackMetadata(artist: "甲"),
+            TrackMetadata(artist: "甲", album: "排除专辑")
+        ]
+        let library = MusicLibrarySnapshot(tracks: tracks, metadata: Dictionary(uniqueKeysWithValues: zip(tracks.map(\.id), values)), excludedIDs: [tracks[6].id])
+        let catalog = try LibraryCatalog(library, source: nil)
+        XCTAssertEqual(catalog.albums.count, 2)
+        let compilation = try XCTUnwrap(catalog.albums.first { $0.artist == "群星" })
+        let albumTracks = tracks.filter { compilation.tracks.contains($0.id) }
+        let result = LibraryTableData.rows(albumTracks, in: library, order: [LibraryTableData.sequenceOrder])
+        XCTAssertEqual(result.map(\.track), [tracks[2], tracks[1], tracks[0], tracks[3]])
+        XCTAssertEqual(result.map(\.sequenceLabel), ["1-2", "10", "2-1", "—"])
+        let artist = try XCTUnwrap(catalog.artists.first { $0.name == "甲" })
+        XCTAssertEqual(artist.albums, [compilation.id])
+        XCTAssertEqual(artist.tracks, [tracks[0].id, tracks[2].id, tracks[5].id])
+        let scoped = try LibraryCatalog(library, source: "b")
+        XCTAssertEqual(scoped.album(compilation.id)?.tracks, [tracks[1].id, tracks[3].id])
     }
 
     func testPlaybackUsesDisplayedResultOrderAndSelectedSubsetSkippingOffline() {
