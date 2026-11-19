@@ -1,6 +1,6 @@
 # JunTone 产品需求
 
-状态：2026-11-19 明确仍处于 v0.1 开发与验收。本文保留产品要求；当前逐项实现见 [FEATURES.md](FEATURES.md)，阶段顺序见 [ROADMAP.md](ROADMAP.md)，实际证据见 [VALIDATION.md](VALIDATION.md)。多格式和基础布局已实现，0.0.36完成本机27.2.1代表场景验收并修复状态标记；26未实测，证据见[V0_1_ACCEPTANCE.md](V0_1_ACCEPTANCE.md)。不提前做M3U8。
+2026-11-19 定版为 v0.1 自用版，macOS 27.2.1 代表场景验收完成，macOS 26 实测延期。当前版本范围见 [发布说明](RELEASE_NOTES.md)，逐项实现见 [FEATURES.md](FEATURES.md)，阶段顺序见 [ROADMAP.md](ROADMAP.md)，验收证据见 [VALIDATION.md](VALIDATION.md)。
 
 ## 定位与用户
 
