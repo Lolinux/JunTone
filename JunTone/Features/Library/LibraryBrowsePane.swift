@@ -38,7 +38,7 @@ struct LibraryBrowsePane: View {
             }.padding(20)
             HStack {
                 TextField(page == .artists ? "筛选艺术家" : "筛选专辑", text: $query)
-                    .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 320).help("支持拼音及首字母")
                 Spacer()
             }.padding(.horizontal, 20).padding(.bottom, 12)
             Divider()
@@ -55,7 +55,8 @@ struct LibraryBrowsePane: View {
     @ViewBuilder private func entries(_ catalog: LibraryCatalog) -> some View {
         switch page {
         case .artists:
-            let values = catalog.artists.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+            let search = LibraryNameQuery(query)
+            let values = catalog.artists.filter { $0.matches(search) }
             if values.isEmpty { empty("没有艺术家") }
             else {
                 List(values) { artist in
@@ -83,13 +84,14 @@ struct LibraryBrowsePane: View {
     }
 
     @ViewBuilder private func albumEntries(_ all: [LibraryCatalog.Album]) -> some View {
-        let albums = all.filter { $0.matches(query) }
+        let search = LibraryNameQuery(query)
+        let albums = all.filter { $0.matches(search) }
         if albums.isEmpty { empty("没有专辑") }
         else { List(albums) { album in LibraryAlbumButton(album: album) { openAlbum(album.id) } } }
     }
 
     private func empty(_ label: String) -> some View {
-        ContentUnavailableView(query.isEmpty ? label : "没有匹配的结果", systemImage: "magnifyingglass")
+        ContentUnavailableView(LibraryNameQuery(query).isEmpty ? label : "没有匹配的结果", systemImage: "magnifyingglass")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -111,10 +113,11 @@ struct LibraryAlbumFilter: View {
         .help("按专辑筛选").accessibilityIdentifier("album-filter")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("查找专辑", text: $query).textFieldStyle(.roundedBorder)
+                TextField("查找专辑", text: $query).textFieldStyle(.roundedBorder).help("支持拼音及首字母")
                     .padding(.horizontal, 12).padding(.top, 12)
                 Button("全部专辑") { select(nil) }.buttonStyle(.borderless).padding(.horizontal, 12)
-                let results = albums.filter { $0.matches(query) }
+                let search = LibraryNameQuery(query)
+                let results = albums.filter { $0.matches(search) }
                 if results.isEmpty {
                     ContentUnavailableView("没有匹配的专辑", systemImage: "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -153,11 +156,5 @@ private struct LibraryAlbumButton: View {
                 Text("\(album.tracks.count) 首").foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain)
-    }
-}
-
-private extension LibraryCatalog.Album {
-    func matches(_ query: String) -> Bool {
-        query.isEmpty || title.localizedStandardContains(query) || artist?.localizedStandardContains(query) == true
     }
 }

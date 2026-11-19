@@ -26,6 +26,8 @@ final class SavedPlaylistTests: XCTestCase {
     }
 
     private let stripAlbumColumns = """
+        ALTER TABLE tracks DROP COLUMN album_pinyin;
+        ALTER TABLE tracks DROP COLUMN album_initials;
         ALTER TABLE tracks DROP COLUMN album_artist;
         ALTER TABLE tracks DROP COLUMN disc_number;
         ALTER TABLE tracks DROP COLUMN track_number;
@@ -70,7 +72,7 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &row, nil), SQLITE_OK)
         defer { sqlite3_finalize(row) }
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(row, 0), 7)
+        XCTAssertEqual(sqlite3_column_int(row, 0), 8)
     }
 
     func testFailedMigrationRollsBackBothNewSchemaAndOldLibrary() async throws {

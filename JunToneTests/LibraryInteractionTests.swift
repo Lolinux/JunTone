@@ -96,6 +96,8 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, """
             DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE excluded_tracks;
+            ALTER TABLE tracks DROP COLUMN album_pinyin;
+            ALTER TABLE tracks DROP COLUMN album_initials;
             ALTER TABLE tracks DROP COLUMN album_artist;
             ALTER TABLE tracks DROP COLUMN disc_number;
             ALTER TABLE tracks DROP COLUMN track_number;
@@ -145,7 +147,7 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
         XCTAssertEqual(sqlite3_column_int(row,0), 4)
         sqlite3_finalize(row)
-        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=7", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=8", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let after = try await index.load()
         XCTAssertEqual(after, before)
@@ -196,6 +198,24 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(artist.tracks, [tracks[0].id, tracks[2].id, tracks[5].id])
         let scoped = try LibraryCatalog(library, source: "b")
         XCTAssertEqual(scoped.album(compilation.id)?.tracks, [tracks[1].id, tracks[3].id])
+    }
+
+    func testBrowseSearchMatchesPinyinInitialsAndLiteralAlbumOrArtist() throws {
+        let track = LibraryTrack(relativePath: "one.flac", sourceID: "a")
+        let other = LibraryTrack(relativePath: "two.flac", sourceID: "a")
+        let snapshot = MusicLibrarySnapshot(tracks: [track, other], metadata: [
+            track.id: TrackMetadata(artist: "周杰伦", album: "七里香", albumArtist: "周杰伦"),
+            other.id: TrackMetadata(artist: "其他歌手", album: "符号%_")
+        ])
+        let catalog = try LibraryCatalog(snapshot, source: nil)
+        for input in ["七里香", "QLX", "qī lǐ xiāng", "QILIXIANG", "zjl"] {
+            XCTAssertEqual(catalog.albums.filter { $0.matches(LibraryNameQuery(input)) }.map(\.title), ["七里香"], input)
+        }
+        for input in ["周杰伦", "zhou jie lun", "ＺＪＬ"] {
+            XCTAssertEqual(catalog.artists.filter { $0.matches(LibraryNameQuery(input)) }.map(\.name), ["周杰伦"], input)
+        }
+        XCTAssertEqual(catalog.albums.filter { $0.matches(LibraryNameQuery("%_")) }.map(\.title), ["符号%_"])
+        XCTAssertEqual(catalog.albums.filter { $0.matches(LibraryNameQuery("  \t")) }.count, 2)
     }
 
     func testPlaybackUsesDisplayedResultOrderAndSelectedSubsetSkippingOffline() {

@@ -400,7 +400,7 @@ struct WelcomeView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("搜索歌曲、艺术家或专辑", text: Binding(get: { activeSearch.query }, set: { activeSearch.query = $0 }))
                     .textFieldStyle(.plain).focused($isSearchFocused)
-                    .accessibilityLabel("搜索歌曲、艺术家或专辑").help("歌曲和艺术家支持拼音及首字母")
+                    .accessibilityLabel("搜索歌曲、艺术家或专辑").help("支持拼音及首字母")
                 if !activeSearch.query.isEmpty {
                     Button { activeSearch.query = ""; isSearchFocused = true } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)

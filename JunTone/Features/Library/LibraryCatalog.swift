@@ -27,6 +27,23 @@ struct LibraryCatalog: Sendable {
         let artist: String?
         var artwork: Data?
         var tracks: Set<String> = []
+        private let titleKey: RomanizedSearchKey
+        private let artistKey: RomanizedSearchKey?
+
+        init(id: LibraryAlbumID, title: String, artist: String?, artwork: Data?) {
+            self.id = id
+            self.title = title
+            self.artist = artist
+            self.artwork = artwork
+            titleKey = RomanizedSearchKey(title)
+            artistKey = artist.map(RomanizedSearchKey.init)
+        }
+
+        func matches(_ query: LibraryNameQuery) -> Bool {
+            if query.matches(title, key: titleKey) { return true }
+            guard let artist, let artistKey else { return false }
+            return query.matches(artist, key: artistKey)
+        }
     }
 
     struct Artist: Identifiable, Sendable {
@@ -34,6 +51,15 @@ struct LibraryCatalog: Sendable {
         let name: String
         var tracks: Set<String> = []
         var albums: Set<LibraryAlbumID> = []
+        private let nameKey: RomanizedSearchKey
+
+        init(id: LibraryArtistID, name: String) {
+            self.id = id
+            self.name = name
+            nameKey = RomanizedSearchKey(name)
+        }
+
+        func matches(_ query: LibraryNameQuery) -> Bool { query.matches(name, key: nameKey) }
     }
 
     private(set) var albums: [Album] = []
@@ -55,8 +81,8 @@ struct LibraryCatalog: Sendable {
             let artistID = LibraryArtistID(name: artist.map(LibraryAlbumID.key))
             artistGroups[artistID, default: Artist(id: artistID, name: artist ?? "未知艺术家")].tracks.insert(track.id)
             if let id = LibraryAlbumID(metadata: metadata), let title = metadata.album {
-                let entry = Album(id: id, title: title, artist: metadata.albumArtist ?? metadata.artist, artwork: metadata.artwork)
-                albumGroups[id, default: entry].tracks.insert(track.id)
+                albumGroups[id, default: Album(id: id, title: title, artist: metadata.albumArtist ?? metadata.artist,
+                                               artwork: metadata.artwork)].tracks.insert(track.id)
                 if albumGroups[id]?.artwork == nil { albumGroups[id]?.artwork = metadata.artwork }
                 artistGroups[artistID]?.albums.insert(id)
             }

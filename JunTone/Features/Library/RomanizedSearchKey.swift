@@ -1,7 +1,7 @@
 import Foundation
 
-/// Stored once per title/artist, rather than transliterating every search.
-struct RomanizedSearchKey {
+/// Store the transliteration once and reuse it across searches.
+struct RomanizedSearchKey: Sendable {
     let full: String
     let initials: String
 
@@ -21,5 +21,21 @@ struct RomanizedSearchKey {
             CharacterSet.whitespacesAndNewlines.contains($0) || $0 == "'" || $0 == "-"
         }) else { return "" }
         return String(folded.filter { $0.isLetter || $0.isNumber })
+    }
+}
+
+struct LibraryNameQuery {
+    private let literal: String
+    private let romanized: String
+    var isEmpty: Bool { literal.isEmpty }
+
+    init(_ text: String) {
+        literal = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        romanized = RomanizedSearchKey.query(literal)
+    }
+
+    func matches(_ name: String, key: RomanizedSearchKey) -> Bool {
+        isEmpty || name.localizedStandardContains(literal) ||
+            (!romanized.isEmpty && (key.full.contains(romanized) || key.initials.contains(romanized)))
     }
 }

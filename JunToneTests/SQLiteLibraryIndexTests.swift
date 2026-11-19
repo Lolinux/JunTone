@@ -3,6 +3,38 @@ import XCTest
 @testable import JunTone
 
 final class SQLiteLibraryIndexTests: XCTestCase {
+    func testVersionSevenBackfillsAlbumPinyinWithoutReadingMediaAndRefreshReplacesKeys() async throws {
+        let url = try databaseURL()
+        let index = SQLiteLibraryIndex(fileURL: url)
+        var summary = indexFixture(paths: ["one.flac", "two.flac"])
+        summary.indexedMetadata = ["one.flac": TrackMetadata(title: "甲", album: "七里香"),
+                                   "two.flac": TrackMetadata(title: "乙", album: "符号%_")]
+        let original = try await index.replace(summary)
+        let before = try await index.librarySnapshot()
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE tracks DROP COLUMN album_pinyin; ALTER TABLE tracks DROP COLUMN album_initials; PRAGMA user_version=7", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        let fresh = SQLiteLibraryIndex(fileURL: url)
+        let after = try await fresh.librarySnapshot()
+        XCTAssertEqual(after, before)
+        for input in ["七里香", "QLX", "qī lǐ xiāng"] {
+            let matches = try await fresh.searchLibrary(input, revision: after.revision)
+            XCTAssertEqual(matches.map(\.relativePath), ["one.flac"], input)
+        }
+        let literal = try await fresh.searchLibrary("%_", revision: after.revision)
+        XCTAssertEqual(literal.map(\.relativePath), ["two.flac"])
+
+        summary.indexedMetadata?["one.flac"] = TrackMetadata(title: "甲", album: "八度空间")
+        _ = try await fresh.update(summary, reusing: ["two.flac"], expectedRevision: XCTUnwrap(original.indexRevision))
+        let revised = try await fresh.librarySnapshot()
+        let obsolete = try await fresh.searchLibrary("qlx", revision: revised.revision)
+        let current = try await fresh.searchLibrary("bdkj", revision: revised.revision)
+        XCTAssertTrue(obsolete.isEmpty)
+        XCTAssertEqual(current.map(\.relativePath), ["one.flac"])
+    }
+
     func testPinyinFullInitialsArtistMixedCaseAndLiteralPunctuation() async throws {
         let url = try databaseURL()
         let index = SQLiteLibraryIndex(fileURL: url)
@@ -38,7 +70,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         var statement: OpaquePointer?
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &statement, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(statement, 0), 7)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 8)
         sqlite3_finalize(statement)
         let reopened = try requireIndexed(try await SQLiteLibraryIndex(fileURL: url).load())
         XCTAssertEqual(reopened, restored)
