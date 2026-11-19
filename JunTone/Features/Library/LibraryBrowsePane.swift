@@ -97,17 +97,26 @@ struct LibraryBrowsePane: View {
 }
 
 struct LibraryAlbumFilter: View {
-    let albums: [LibraryCatalog.Album]
-    @Binding var selection: LibraryAlbumID?
+    let catalog: LibraryCatalog
+    @Binding var selection: LibraryAlbumSelection
     @State private var isOpen = false
     @State private var query = ""
+    private let missingLabel = "无专辑信息"
+
+    private var title: String {
+        switch selection {
+        case .all: "专辑"
+        case .missing: missingLabel
+        case .album(let id): catalog.album(id)?.title ?? "专辑"
+        }
+    }
 
     var body: some View {
         Button {
             query = ""
             isOpen = true
         } label: {
-            Label(albums.first { $0.id == selection }?.title ?? "专辑", systemImage: "line.3.horizontal.decrease")
+            Label(title, systemImage: "line.3.horizontal.decrease")
                 .lineLimit(1).frame(maxWidth: 132)
         }
         .help("按专辑筛选").accessibilityIdentifier("album-filter")
@@ -115,17 +124,26 @@ struct LibraryAlbumFilter: View {
             VStack(alignment: .leading, spacing: 8) {
                 TextField("查找专辑", text: $query).textFieldStyle(.roundedBorder).help("支持拼音及首字母")
                     .padding(.horizontal, 12).padding(.top, 12)
-                Button("全部专辑") { select(nil) }.buttonStyle(.borderless).padding(.horizontal, 12)
+                Button("全部专辑") { select(.all) }.buttonStyle(.borderless).padding(.horizontal, 12)
+                Button { select(.missing) } label: {
+                    HStack {
+                        Text(missingLabel)
+                        Spacer()
+                        if selection == .missing { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                        Text("\(catalog.tracksWithoutAlbum.count) 首").foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.horizontal, 12)
+                Divider()
                 let search = LibraryNameQuery(query)
-                let results = albums.filter { $0.matches(search) }
+                let results = catalog.albums.filter { $0.matches(search) }
                 if results.isEmpty {
-                    ContentUnavailableView("没有匹配的专辑", systemImage: "magnifyingglass")
+                    ContentUnavailableView(search.isEmpty ? "没有专辑" : "没有匹配的专辑", systemImage: "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(results) { album in
-                                LibraryAlbumButton(album: album, selected: album.id == selection) { select(album.id) }
+                                LibraryAlbumButton(album: album, selected: selection == .album(album.id)) { select(.album(album.id)) }
                                     .padding(.horizontal, 12).padding(.vertical, 4)
                             }
                         }.padding(.vertical, 4)
@@ -135,7 +153,7 @@ struct LibraryAlbumFilter: View {
         }
     }
 
-    private func select(_ id: LibraryAlbumID?) { selection = id; isOpen = false }
+    private func select(_ value: LibraryAlbumSelection) { selection = value; isOpen = false }
 }
 
 private struct LibraryAlbumButton: View {

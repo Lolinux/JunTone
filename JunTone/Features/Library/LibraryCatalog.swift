@@ -20,6 +20,15 @@ struct LibraryArtistID: Hashable, Sendable {
     let name: String?
 }
 
+enum LibraryAlbumSelection: Equatable, Sendable {
+    case all, missing, album(LibraryAlbumID)
+
+    var albumID: LibraryAlbumID? {
+        if case .album(let id) = self { return id }
+        return nil
+    }
+}
+
 struct LibraryCatalog: Sendable {
     struct Album: Identifiable, Sendable {
         let id: LibraryAlbumID
@@ -64,11 +73,20 @@ struct LibraryCatalog: Sendable {
 
     private(set) var albums: [Album] = []
     private(set) var artists: [Artist] = []
+    private(set) var tracksWithoutAlbum: Set<String> = []
     private var albumPositions: [LibraryAlbumID: Int] = [:]
     private var artistPositions: [LibraryArtistID: Int] = [:]
 
     func album(_ id: LibraryAlbumID) -> Album? { albumPositions[id].map { albums[$0] } }
     func artist(_ id: LibraryArtistID) -> Artist? { artistPositions[id].map { artists[$0] } }
+
+    func trackIDs(for selection: LibraryAlbumSelection) -> Set<String>? {
+        switch selection {
+        case .all: nil
+        case .missing: tracksWithoutAlbum
+        case .album(let id): album(id)?.tracks ?? []
+        }
+    }
 
     init(_ library: MusicLibrarySnapshot, source: String?) throws {
         var albumGroups: [LibraryAlbumID: Album] = [:]
@@ -85,6 +103,8 @@ struct LibraryCatalog: Sendable {
                                                artwork: metadata.artwork)].tracks.insert(track.id)
                 if albumGroups[id]?.artwork == nil { albumGroups[id]?.artwork = metadata.artwork }
                 artistGroups[artistID]?.albums.insert(id)
+            } else {
+                tracksWithoutAlbum.insert(track.id)
             }
         }
         albums = albumGroups.values.sorted { lhs, rhs in

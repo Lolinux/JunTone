@@ -218,6 +218,31 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(catalog.albums.filter { $0.matches(LibraryNameQuery("  \t")) }.count, 2)
     }
 
+    func testMissingAlbumFilterUsesTagsAndRespectsSourceAndExclusions() throws {
+        let untagged = LibraryTrack(relativePath: "untagged.flac", sourceID: "a")
+        let blank = LibraryTrack(relativePath: "blank.flac", sourceID: "a")
+        let named = LibraryTrack(relativePath: "named.flac", sourceID: "a")
+        let other = LibraryTrack(relativePath: "other.flac", sourceID: "b")
+        let excluded = LibraryTrack(relativePath: "excluded.flac", sourceID: "b")
+        let snapshot = MusicLibrarySnapshot(tracks: [untagged, blank, named, other, excluded], metadata: [
+            blank.id: TrackMetadata(album: " \n", albumArtist: "群星"),
+            named.id: TrackMetadata(album: "未知专辑"),
+            other.id: TrackMetadata(artist: "艺术家")
+        ], excludedIDs: [excluded.id])
+
+        let all = try LibraryCatalog(snapshot, source: nil)
+        XCTAssertEqual(all.trackIDs(for: .missing), [untagged.id, blank.id, other.id])
+        XCTAssertNil(all.trackIDs(for: .all))
+        XCTAssertEqual(all.albums.map(\.title), ["未知专辑"])
+        let id = try XCTUnwrap(all.albums.first?.id)
+        XCTAssertEqual(all.trackIDs(for: .album(id)), [named.id])
+
+        let scoped = try LibraryCatalog(snapshot, source: "b")
+        XCTAssertEqual(scoped.trackIDs(for: .missing), [other.id])
+        XCTAssertTrue(scoped.albums.isEmpty)
+        XCTAssertEqual(scoped.trackIDs(for: .album(id)), [])
+    }
+
     func testPlaybackUsesDisplayedResultOrderAndSelectedSubsetSkippingOffline() {
         let tracks = (0..<4).map { LibraryTrack(relativePath: "\($0).flac", sourceID: "a") }
         let rows = tracks.enumerated().map { index, track in LibraryTableRow(track: track, metadata: TrackMetadata(), source: "a", state: index == 1 ? .offline : .available) }

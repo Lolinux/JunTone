@@ -10,7 +10,7 @@ struct WelcomeView: View {
     @State private var browseSearch: LibrarySearchModel
     @State private var destination: MusicDestination? = .library
     @State private var browseDetail: LibraryBrowseDetail?
-    @State private var selectedAlbumFilter: LibraryAlbumID?
+    @State private var selectedAlbumFilter: LibraryAlbumSelection = .all
     @State private var catalogResult: (context: CatalogContext, catalog: LibraryCatalog)?
     @State private var catalogBuilder = LibraryCatalogBuilder()
     @State private var playlistEditor: PlaylistEditor?
@@ -44,10 +44,11 @@ struct WelcomeView: View {
     private var isBrowsing: Bool { destination == .albums || destination == .artists }
     private var isShowingExcluded: Bool { showExcluded && !isBrowsing }
     private var activeSearch: LibrarySearchModel { isBrowsing ? browseSearch : (showExcluded ? excludedSearch : search) }
-    private var activeAlbumID: LibraryAlbumID? {
-        if isBrowsing, case let .album(id, _) = browseDetail { return id }
-        return !isBrowsing && !showExcluded ? selectedAlbumFilter : nil
+    private var activeAlbumFilter: LibraryAlbumSelection {
+        if isBrowsing, case let .album(id, _) = browseDetail { return .album(id) }
+        return !isBrowsing && !showExcluded ? selectedAlbumFilter : .all
     }
+    private var activeAlbumID: LibraryAlbumID? { activeAlbumFilter.albumID }
     private var selectedArtistID: LibraryArtistID? {
         guard isBrowsing, case let .songs(id) = browseDetail else { return nil }
         return id
@@ -62,7 +63,7 @@ struct WelcomeView: View {
     }
     private var visibleTracks: [LibraryTrack] {
         let matches: Set<String>?
-        if let album = activeAlbumID { matches = catalog?.album(album)?.tracks ?? [] }
+        if activeAlbumFilter != .all { matches = catalog?.trackIDs(for: activeAlbumFilter) ?? [] }
         else if let artist = selectedArtistID { matches = catalog?.artist(artist)?.tracks ?? [] }
         else { matches = nil }
         return activeSearch.results.filter { (selectedSource == nil || $0.sourceID == selectedSource) && (matches?.contains($0.id) ?? true) }
@@ -249,7 +250,7 @@ struct WelcomeView: View {
             try Task.checkCancellation()
             guard catalogContext == context else { return }
             catalogResult = (context, value)
-            if let selectedAlbumFilter, value.album(selectedAlbumFilter) == nil { self.selectedAlbumFilter = nil }
+            if let album = selectedAlbumFilter.albumID, value.album(album) == nil { selectedAlbumFilter = .all }
             rebuildRows()
         } catch is CancellationError {
             // A newer source or revision owns the next catalog.
@@ -411,8 +412,8 @@ struct WelcomeView: View {
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(isSearchFocused ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSearchFocused ? 2 : 1) }
             .frame(maxWidth: 320)
-            if !isBrowsing, !isShowingExcluded, let catalog, !catalog.albums.isEmpty {
-                LibraryAlbumFilter(albums: catalog.albums, selection: $selectedAlbumFilter)
+            if !isBrowsing, !isShowingExcluded, let catalog {
+                LibraryAlbumFilter(catalog: catalog, selection: $selectedAlbumFilter)
             }
             Spacer(minLength: 16)
             if rowModel.isPreparing {
@@ -433,10 +434,12 @@ struct WelcomeView: View {
                 } description: { Text("选择本机或外置磁盘中的音乐文件夹。") }
                 actions: { Button("添加音乐文件夹…") { manage(add: true) }.buttonStyle(.borderedProminent) }
             }
-        } else if catalog == nil && (activeAlbumID != nil || selectedArtistID != nil) {
+        } else if catalog == nil && (activeAlbumFilter != .all || selectedArtistID != nil) {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if activeAlbumFilter == .missing, catalog?.tracksWithoutAlbum.isEmpty == true {
+            ContentUnavailableView("没有缺少专辑信息的歌曲", systemImage: "tag")
         } else if visibleTracks.isEmpty {
-            let isFiltering = activeAlbumID != nil || selectedArtistID != nil || !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isFiltering = activeAlbumFilter != .all || selectedArtistID != nil || !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (isShowingExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: isShowingExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "试试清除搜索或更换筛选条件。" : (isShowingExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
             MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, playbackState: playback.snapshot.state, isExcluded: isShowingExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: activeAlbumID == nil ? $sortOrder : $albumSortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist, isPreparing: rowModel.isPreparing, showSequence: activeAlbumID != nil)
