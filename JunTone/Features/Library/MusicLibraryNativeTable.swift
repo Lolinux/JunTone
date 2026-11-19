@@ -63,10 +63,10 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
                 table.reloadData()
                 scroll.contentView.scroll(to: origin)
                 scroll.reflectScrolledClipView(scroll.contentView)
-            } else if old.currentTrackID != parent.currentTrackID || old.isPlaying != parent.isPlaying {
+            } else if old.currentTrackID != parent.currentTrackID || old.playbackState != parent.playbackState {
                 for index in rows.indices where rows[index].id == old.currentTrackID || rows[index].id == parent.currentTrackID {
                     (table.view(atColumn: 0, row: index, makeIfNecessary: false) as? LibrarySongCell)?
-                        .setMarker(current: rows[index].id == parent.currentTrackID, playing: parent.isPlaying)
+                        .setMarker(current: rows[index].id == parent.currentTrackID, state: parent.playbackState)
                 }
             }
             // A playback update can arrive before SwiftUI acknowledges the native
@@ -103,7 +103,7 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             if id.rawValue == "title" {
                 let cell = tableView.makeView(withIdentifier: id, owner: nil) as? LibrarySongCell ?? LibrarySongCell()
                 cell.identifier = id; cell.configure(value)
-                cell.setMarker(current: value.id == parent.currentTrackID, playing: parent.isPlaying)
+                cell.setMarker(current: value.id == parent.currentTrackID, state: parent.playbackState)
                 return cell
             }
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? LibraryTextCell ?? LibraryTextCell()

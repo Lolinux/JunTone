@@ -18,6 +18,7 @@
 - 0.0.33 曲库行映射/排序在独立 actor 执行，比较期间检查取消，按最新请求发布；纯排序保留有效旧行，来源/过滤/版本变化先清旧行，整理提示复用搜索栏，仅最终完成 revision 校正选择，准备中空行通知不回写绑定。恢复加载中停止必须调用引擎，离线下一首未取得授权前不能提交自然切歌的当前身份。稳定性与性能基线见 `docs/PERFORMANCE.md`；生成一万条引用不等于真实万首验收。
 - 0.0.34 补齐 FLAC/MP3/WAV/M4A 候选扫描及真实容器/编码校验，复用按需后端；MP3 CBR/VBR、WAV PCM16/24、M4A AAC/ALAC 分别记录证据。WAV UTF-8 INFO 有界补充读取，CSET/非 UTF-8 保留原生结果；LAME 仅为可选开发夹具工具，应用无新增依赖。SQLite 仍 v6、会话仍 JSON v1；当前产品阶段仍 v0.1。
 - 0.0.35 基础布局以独立 UserDefaults JSON v1 保存导航显隐/宽度、歌词/队列各自宽度和互斥显隐；原生窗口自动保存，面板继续悬浮，窄窗口只约束呈现。导航适配只按 NSSplitView.arrangedSubviews 定位且排队执行前重查；面板拖动松手保存。SQLite v6、播放会话 JSON v1 保持；v0.1 新功能开发收口，后续系统/真实样本/界面流程验收及缺陷修复，不自动扩展候选功能。
+- 0.0.36 本机macOS27.2.1代表场景验收结果见 `docs/V0_1_ACCEPTANCE.md`，26仍未实测。曲库/保存列表/队列传完整PlaybackState，共用PlaybackIndicator区分失败、停止、结束和暂停，仅局部刷新。真实录音副本/转码、直接文件探针与正常沙盒证据必须分开，音频后端及SQLite v6/会话JSON v1未变；不自动扩大v0.1新功能。
 - `docs/DECISIONS.md` 记录技术决定；`docs/RESEARCH.md` 记录证据；`docs/VALIDATION.md` 记录实际运行结果。
 
 ## 工作方式

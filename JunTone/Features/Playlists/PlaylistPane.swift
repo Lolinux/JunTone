@@ -27,7 +27,7 @@ struct PlaylistPane: View {
             }.padding(20)
             Divider()
             PlaylistTable(playlist: playlist, library: workspace.library.library, model: workspace.playlists,
-                          currentID: workspace.playback.selectedTrack?.id, isPlaying: workspace.playback.snapshot.state == .playing,
+                          currentID: workspace.playback.selectedTrack?.id, playbackState: workspace.playback.snapshot.state,
                           play: play, enqueue: enqueue)
                 .overlay {
                     if playlist.items.isEmpty {

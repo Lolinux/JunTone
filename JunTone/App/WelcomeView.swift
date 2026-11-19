@@ -304,7 +304,7 @@ struct WelcomeView: View {
             let isFiltering = !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (showExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: showExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "换个关键词试试，或清除搜索。" : (showExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
-            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, isPlaying: playback.snapshot.state == .playing, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist, isPreparing: rowModel.isPreparing)
+            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, playbackState: playback.snapshot.state, isExcluded: showExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: $sortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist, isPreparing: rowModel.isPreparing)
         }
     }
 }

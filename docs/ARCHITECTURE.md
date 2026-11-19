@@ -1,6 +1,6 @@
 # JunTone 架构方案
 
-状态：0.0.35 增加独立基础布局偏好、原生导航宽度适配和有界悬浮面板调整；0.0.34 增加四类音频候选扫描与真实容器/编码检查、WAV UTF-8 INFO 补充读取；0.0.33 将曲库行整理放到后台并修复恢复/自然切歌边界；保留当前队列/歌曲/进度的独立恢复，默认暂停且按需打开音频；保留本地歌词、原生列表交互与悬浮当前队列；保留 0.0.21 保存列表和原生导航侧栏，SQLite v6；保留按需音频后端、当前队列、多目录授权、离线缓存、增量扫描及曲库搜索/排序/排除恢复。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
+状态：0.0.36 将三种列表的播放标记由布尔值改为完整 PlaybackState，按状态更新对应行并保留选择；0.0.35 增加独立基础布局偏好、原生导航宽度适配和有界悬浮面板调整；0.0.34 增加四类音频候选扫描与真实容器/编码检查、WAV UTF-8 INFO 补充读取；0.0.33 将曲库行整理放到后台并修复恢复/自然切歌边界；保留当前队列/歌曲/进度的独立恢复，默认暂停且按需打开音频；保留本地歌词、原生列表交互与悬浮当前队列；保留 0.0.21 保存列表和原生导航侧栏，SQLite v6；保留按需音频后端、当前队列、多目录授权、离线缓存、增量扫描及曲库搜索/排序/排除恢复。证据见 [RESEARCH.md](RESEARCH.md)，决定见 [DECISIONS.md](DECISIONS.md)。
 
 ## 当前工程
 
@@ -259,3 +259,10 @@ WorkspaceLayout 仅保存 sidebarVisible、sidebarWidth、queueWidth、lyricsWid
 MusicWorkspace 的两个面板显隐属性转发到同一个 panel，避免恢复时同时打开两者。WelcomeView 绑定 NavigationSplitView 列可见性，在 detail 的 GeometryReader 上覆盖 ResizableMusicPanel；其左边缘手势在本地状态预览，松手才提交偏好，可通过无障碍 Increment/Decrement 调整。显示宽度受当前可用空间约束，但不回写偏好；队列高度仍按原规则，歌词仍占可用高度。
 
 NativeSidebarLayoutObserver 保留原生 NavigationSplitView，只用 NSSplitView 的 arrangedSubviews 定位实际栏和分隔线，排除装饰子视图。排队恢复执行前重新核对当前挂载/可见/索引；只对同窗口分隔线附近的实际鼠标拖动保存宽度，忽略恢复与窗口被动收缩。MainWindowFrameObserver 沿用系统已有 frameAutosaveName，无名称时配置固定名称，由 AppKit 独立管理窗口位置/尺寸。适配器不替换系统 delegate、不重投鼠标事件、不更改全局输入设置。
+
+
+## 完整播放状态标记（0.0.36）
+
+PlaybackIndicator 位于 Shared，只将 PlaybackState 映射到系统符号和无障碍文字，不控制音频或持久化。MusicLibraryTable、PlaylistTable 与 QueueTable 传递完整状态；不再把所有非 playing 映射为 pause。NativeSongCell 原位更新标记/tooltip，保存列表只刷新序号列，队列的去重条件纳入完整状态并仅刷新旧/新当前行。播放时钟的 position 变化不会增加重载；选择、封面和当前身份仍独立。
+
+开发用 Research/AcceptanceProbe 编译生产源码以验证文件/标签、全程有界解码、实际引擎控制、索引/增量/搜索/列表及可选连续播放。输入manifest、媒体和输出报告不入库；其直接访问/开发引用不证明正常沙盒权限，后者由独立正常应用和系统选择框验证。新探针不属于App Target，不改变运行依赖。

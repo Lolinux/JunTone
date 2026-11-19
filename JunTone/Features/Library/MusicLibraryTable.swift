@@ -4,7 +4,7 @@ import SwiftUI
 struct MusicLibraryTable: View {
     let rows: [LibraryTableRow]
     let currentTrackID: String?
-    let isPlaying: Bool
+    let playbackState: PlaybackState
     let isExcluded: Bool
     let isWorking: Bool
     let showSource: Bool

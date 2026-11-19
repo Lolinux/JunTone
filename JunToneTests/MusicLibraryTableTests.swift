@@ -11,8 +11,8 @@ final class MusicLibraryTableTests: XCTestCase {
             LibraryTableRow(track: LibraryTrack(relativePath: "\($0).flac", sourceID: "source"), metadata: TrackMetadata(title: "歌曲\($0)", artist: "艺术家", album: "专辑"), source: "来源", state: $0 == 3 ? .offline : .available)
         }
     }
-    private func view(_ state: LibrarySelectionFixture, rows: [LibraryTableRow]? = nil, current: String? = nil, playing: Bool = false, excluded: Bool = false, source: Bool = false, preparing: Bool = false) -> MusicLibraryTable {
-        MusicLibraryTable(rows: rows ?? self.rows(), currentTrackID: current, isPlaying: playing, isExcluded: excluded, isWorking: false, showSource: source, libraryRevision: "revision", selection: Binding(get: { state.selection }, set: { state.published = $0; if !state.deferWrite { state.selection = $0 } }), sortOrder: Binding(get: { state.order }, set: { state.order = $0 }), play: { state.starts.append(($0,$1)); state.selectionWhenPlaying = state.published }, enqueue: { state.enqueued = $0 }, exclude: { state.excluded = $0 }, restore: { state.restored = $0 }, playlists: [], playlistWorking: false, addToPlaylist: { _,_ in }, isPreparing: preparing)
+    private func view(_ state: LibrarySelectionFixture, rows: [LibraryTableRow]? = nil, current: String? = nil, playing: Bool = false, excluded: Bool = false, source: Bool = false, preparing: Bool = false, playbackState: PlaybackState? = nil) -> MusicLibraryTable {
+        MusicLibraryTable(rows: rows ?? self.rows(), currentTrackID: current, playbackState: playbackState ?? (playing ? .playing : .paused), isExcluded: excluded, isWorking: false, showSource: source, libraryRevision: "revision", selection: Binding(get: { state.selection }, set: { state.published = $0; if !state.deferWrite { state.selection = $0 } }), sortOrder: Binding(get: { state.order }, set: { state.order = $0 }), play: { state.starts.append(($0,$1)); state.selectionWhenPlaying = state.published }, enqueue: { state.enqueued = $0 }, exclude: { state.excluded = $0 }, restore: { state.restored = $0 }, playlists: [], playlistWorking: false, addToPlaylist: { _,_ in }, isPreparing: preparing)
     }
     private func setup(_ view: MusicLibraryTable) -> (MusicLibraryNativeTable.Coordinator, LibraryCountingTable, NSScrollView) {
         let coordinator = MusicLibraryNativeTable.Coordinator(view)
@@ -205,14 +205,38 @@ final class MusicLibraryTableTests: XCTestCase {
         }
     }
 
+    func testOnlyPausedPlaybackUsesPauseSymbol() {
+        XCTAssertEqual(PlaybackIndicator(state: .paused).symbol, "pause.fill")
+        for state: PlaybackState in [.idle, .playing, .stopped, .ended, .failed] {
+            XCTAssertNotEqual(PlaybackIndicator(state: state).symbol, "pause.fill")
+            XCTAssertTrue(PlaybackIndicator(state: state).label.contains(state.rawValue))
+        }
+        XCTAssertEqual(PlaybackIndicator(state: .failed).symbol, "exclamationmark.triangle.fill")
+    }
+
+    func testPausedToFailedRefreshesMarkerWithoutReloadingOrLosingSelection() throws {
+        let selection = LibrarySelectionFixture(), data = rows()
+        selection.selection = [data[2].id]
+        let (coordinator, table, scroll) = setup(view(selection, current: data[0].id, playbackState: .paused))
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? LibrarySongCell)
+        let cover = cell.imageView?.image
+        let reloads = table.reloads
+        coordinator.update(view(selection, current: data[0].id, playbackState: .failed), scroll: scroll)
+        XCTAssertTrue(cell.subviews.compactMap { ($0 as? NSImageView)?.toolTip }.contains("当前歌曲，播放失败"))
+        XCTAssertEqual(table.reloads, reloads)
+        XCTAssertEqual(table.selectedRowIndexes, [2])
+        XCTAssertTrue(cell.imageView?.image === cover)
+        XCTAssertTrue(selection.starts.isEmpty)
+    }
+
     func testPlaybackMarkerDoesNotRecreateArtworkOrInterceptRowClicks() throws {
         let state = LibrarySelectionFixture()
         let (coordinator, table, scroll) = setup(view(state))
         let title = try XCTUnwrap(table.tableColumns.first)
         let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: title, row: 0) as? LibrarySongCell)
         let image = try XCTUnwrap(cell.imageView?.image)
-        cell.setMarker(current: true, playing: true)
-        cell.setMarker(current: true, playing: false)
+        cell.setMarker(current: true, state: .playing)
+        cell.setMarker(current: true, state: .paused)
         cell.configure(rows()[0])
         XCTAssertTrue(cell.imageView?.image === image)
         XCTAssertNil(cell.hitTest(.zero))

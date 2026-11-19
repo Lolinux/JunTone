@@ -141,6 +141,26 @@ final class QueueTableTests: XCTestCase {
         XCTAssertEqual(counter.fullReloads, initialReloads)
     }
 
+    func testPausedToStoppedRefreshesCurrentMarkerWithoutFullReload() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        model.togglePlayback(); try await settle(model)
+        let (coordinator, table, scroll) = setup(model)
+        let counter = try XCTUnwrap(table as? QueueUpdateTable)
+        let full = counter.fullReloads, partial = counter.partialReloads.count
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        model.stop(); try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .stopped)
+        coordinator.update(model: model, library: MusicLibrarySnapshot(), scroll: scroll)
+        XCTAssertEqual(counter.partialReloads.count, partial + 1)
+        XCTAssertEqual(counter.partialReloads.last, [0])
+        XCTAssertEqual(counter.fullReloads, full)
+        XCTAssertEqual(table.selectedRowIndexes, [2])
+        XCTAssertEqual(model.queue.tracks, tracks)
+        model.reset(); try await settle(model)
+    }
+
     func testPlaybackIndicatorUpdatesOnlyAffectedRows() async throws {
         let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
         model.play(tracks[0], in: tracks, bookmark: Data())

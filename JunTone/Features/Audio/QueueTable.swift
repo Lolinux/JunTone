@@ -52,26 +52,26 @@ struct QueueTable: NSViewRepresentable {
         private var library = MusicLibrarySnapshot()
         private var queueID: UUID?
         private var currentID: String?
-        private var isPlaying = false
+        private var playbackState: PlaybackState = .idle
         init(model: PlaybackModel) { self.model = model }
 
         func update(model: PlaybackModel, library: MusicLibrarySnapshot, scroll: NSScrollView) {
             guard let table else { return }
             self.model = model
             let replaced = queueID != model.queueID
-            let changed = replaced || tracks != model.queue.tracks || currentID != model.selectedTrack?.id || isPlaying != (model.snapshot.state == .playing) || self.library.folders != library.folders
+            let changed = replaced || tracks != model.queue.tracks || currentID != model.selectedTrack?.id || playbackState != model.snapshot.state || self.library.folders != library.folders
             guard changed else { return }
             let selected = Set(table.selectedRowIndexes.compactMap { tracks.indices.contains($0) ? tracks[$0].id : nil })
             let origin = scroll.contentView.bounds.origin
             let oldIDs = tracks.map(\.id)
             let oldCurrentID = currentID
-            let indicatorsChanged = currentID != model.selectedTrack?.id || isPlaying != (model.snapshot.state == .playing)
+            let indicatorsChanged = currentID != model.selectedTrack?.id || playbackState != model.snapshot.state
             let libraryChanged = self.library.folders != library.folders
             tracks = model.queue.tracks
             self.library = library
             queueID = model.queueID
             currentID = model.selectedTrack?.id
-            isPlaying = model.snapshot.state == .playing
+            playbackState = model.snapshot.state
             let ids = tracks.map(\.id)
             if replaced || libraryChanged {
                 table.reloadData()
@@ -105,7 +105,7 @@ struct QueueTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard tracks.indices.contains(row) else { return nil }
             let track = tracks[row]
-            let content = QueueCell(track: track, metadata: library.metadata[track.id] ?? TrackMetadata(), current: currentID == track.id, playing: isPlaying)
+            let content = QueueCell(track: track, metadata: library.metadata[track.id] ?? TrackMetadata(), current: currentID == track.id, playbackState: playbackState)
             let identifier = NSUserInterfaceItemIdentifier("queue-cell")
             if let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? QueueCellHost {
                 cell.rootView = content
@@ -242,7 +242,7 @@ private struct QueueCell: View {
     let track: LibraryTrack
     let metadata: TrackMetadata
     let current: Bool
-    let playing: Bool
+    let playbackState: PlaybackState
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
@@ -252,7 +252,7 @@ private struct QueueCell: View {
                 Text(metadata.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if current { Image(systemName: playing ? "speaker.wave.2.fill" : "pause.fill").font(.caption).foregroundStyle(Color.accentColor).accessibilityLabel("当前歌曲") }
+            if current { Image(systemName: PlaybackIndicator(state: playbackState).symbol).font(.caption).foregroundStyle(Color.accentColor).accessibilityLabel(PlaybackIndicator(state: playbackState).label) }
         }
         .padding(.horizontal, 6).frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)

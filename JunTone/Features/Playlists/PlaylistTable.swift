@@ -22,7 +22,7 @@ struct PlaylistTable: NSViewRepresentable {
     let library: MusicLibrarySnapshot
     let model: PlaylistModel
     let currentID: String?
-    let isPlaying: Bool
+    let playbackState: PlaybackState
     let play: (String) -> Void
     let enqueue: (Set<String>) -> Void
 
@@ -91,7 +91,7 @@ struct PlaylistTable: NSViewRepresentable {
                 scroll.contentView.scroll(to: keepSelection ? origin : .zero)
                 scroll.reflectScrolledClipView(scroll.contentView)
                 initialized = true
-            } else if old.currentID != parent.currentID || old.isPlaying != parent.isPlaying {
+            } else if old.currentID != parent.currentID || old.playbackState != parent.playbackState {
                 let marked = IndexSet(rows.indices.filter { rows[$0].id == old.currentID || rows[$0].id == parent.currentID })
                 if !marked.isEmpty { table.reloadData(forRowIndexes: marked, columnIndexes: [0]) }
             }
@@ -101,7 +101,7 @@ struct PlaylistTable: NSViewRepresentable {
             guard rows.indices.contains(row), let column = tableColumn?.identifier.rawValue else { return nil }
             let value = rows[row]
             if column == "number" {
-                return PlaylistPositionCell(position: row + 1, current: value.id == parent.currentID, playing: parent.isPlaying)
+                return PlaylistPositionCell(position: row + 1, current: value.id == parent.currentID, state: parent.playbackState)
             }
             if column == "title" { return PlaylistSongCell(value) }
             return PlaylistTextCell(column == "artist" ? value.metadata.displayArtist : value.metadata.displayAlbum)

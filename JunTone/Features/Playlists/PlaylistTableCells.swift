@@ -60,12 +60,13 @@ final class PlaylistTextCell: NSTableCellView {
 final class PlaylistPositionCell: NSTableCellView {
     private let symbol = NSImageView()
     private let isCurrent: Bool
-    init(position: Int, current: Bool, playing: Bool) {
+    init(position: Int, current: Bool, state: PlaybackState) {
         isCurrent = current
         super.init(frame: .zero)
         if current {
-            let state = playing ? "播放中" : "已暂停"
-            symbol.image = NSImage(systemSymbolName: playing ? "speaker.wave.2.fill" : "pause.fill", accessibilityDescription: "第 \(position) 首，当前歌曲，\(state)")
+            let indicator = PlaybackIndicator(state: state)
+            symbol.image = NSImage(systemSymbolName: indicator.symbol, accessibilityDescription: "第 \(position) 首，\(indicator.label)")
+            symbol.toolTip = indicator.label
             symbol.imageScaling = .scaleProportionallyDown
             addSubview(symbol)
             symbol.translatesAutoresizingMaskIntoConstraints = false

@@ -86,9 +86,11 @@ final class LibrarySongCell: NSTableCellView {
         }
         configured = true; toolTip = row.title; updateColor()
     }
-    func setMarker(current: Bool, playing: Bool) {
+    func setMarker(current: Bool, state: PlaybackState) {
         marker.isHidden = !current
-        marker.image = current ? NSImage(systemSymbolName: playing ? "speaker.wave.2.fill" : "pause.fill", accessibilityDescription: playing ? "当前歌曲，播放中" : "当前歌曲，已暂停") : nil
+        let indicator = PlaybackIndicator(state: state)
+        marker.image = current ? NSImage(systemSymbolName: indicator.symbol, accessibilityDescription: indicator.label) : nil
+        marker.toolTip = current ? indicator.label : nil
     }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override var backgroundStyle: NSView.BackgroundStyle { didSet { updateColor() } }

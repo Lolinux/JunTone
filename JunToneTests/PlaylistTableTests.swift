@@ -34,7 +34,7 @@ final class PlaylistTableTests: XCTestCase {
     }
     func testNativeMultiRowReorderPersistsAndKeepsSelectedIdentities() async throws {
         let (model,list,library) = try await fixture()
-        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: { _ in XCTFail("Editing must not play") }, enqueue: { _ in XCTFail("Editing must not enqueue") })
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: { _ in XCTFail("Editing must not play") }, enqueue: { _ in XCTFail("Editing must not enqueue") })
         let (coordinator, table, scroll) = setup(view)
         table.selectRowIndexes([0,2], byExtendingSelection: false)
         let item = try XCTUnwrap(coordinator.tableView(table, pasteboardWriterForRow: 0) as? NSPasteboardItem)
@@ -45,13 +45,13 @@ final class PlaylistTableTests: XCTestCase {
         try await settle(model)
         let saved = try XCTUnwrap(model.playlists.first)
         XCTAssertEqual(saved.items.map(\.id), [list.items[1].id,list.items[0].id,list.items[2].id])
-        coordinator.update(PlaylistTable(playlist: saved, library: library, model: model, currentID: nil, isPlaying: false, play: { _ in }, enqueue: { _ in }), scroll: scroll)
+        coordinator.update(PlaylistTable(playlist: saved, library: library, model: model, currentID: nil, playbackState: .paused, play: { _ in }, enqueue: { _ in }), scroll: scroll)
         XCTAssertEqual(table.selectedRowIndexes, [1,2])
         XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 0, dropOperation: .above), "Old revision rejected")
     }
     func testBulkReorderCarriesOneCompletePayloadAndPreservesNoncontiguousSelection() async throws {
         let (model,list,library) = try await fixture()
-        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: { _ in XCTFail("Dragging must not play") }, enqueue: { _ in })
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: { _ in XCTFail("Dragging must not play") }, enqueue: { _ in })
         let (coordinator,table,scroll) = setup(view)
         table.selectRowIndexes([0,2], byExtendingSelection: false)
         let writers = list.items.indices.compactMap { row -> NSPasteboardItem? in
@@ -70,10 +70,28 @@ final class PlaylistTableTests: XCTestCase {
         withExtendedLifetime(scroll) {}
     }
 
+    func testPausedToFailedUsesFailureMarkerAndOnlyRefreshesPosition() async throws {
+        let (model,list,library) = try await fixture()
+        func view(_ state: PlaybackState) -> PlaylistTable {
+            PlaylistTable(playlist: list, library: library, model: model, currentID: list.items[0].id, playbackState: state, play: { _ in }, enqueue: { _ in })
+        }
+        let (coordinator,table,scroll) = setup(view(.paused))
+        let counter = try XCTUnwrap(table as? PlaylistRefreshTable)
+        let reloads = counter.fullReloads
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        coordinator.update(view(.failed), scroll: scroll)
+        XCTAssertEqual(counter.changedRows.last, [0])
+        XCTAssertEqual(counter.changedColumns.last, [0])
+        XCTAssertEqual(counter.fullReloads, reloads)
+        XCTAssertEqual(table.selectedRowIndexes, [2])
+        let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: table.tableColumns[0], row: 0))
+        XCTAssertTrue(cell.subviews.compactMap { ($0 as? NSImageView)?.toolTip }.contains("当前歌曲，播放失败"))
+    }
+
     func testCurrentMarkerRefreshesPositionColumnWithoutLosingOtherSelection() async throws {
         let (model,list,library) = try await fixture()
         func view(_ id: String?, playing: Bool) -> PlaylistTable {
-            PlaylistTable(playlist: list, library: library, model: model, currentID: id, isPlaying: playing, play: { _ in }, enqueue: { _ in })
+            PlaylistTable(playlist: list, library: library, model: model, currentID: id, playbackState: playing ? .playing : .paused, play: { _ in }, enqueue: { _ in })
         }
         let (coordinator,table,scroll) = setup(view(nil, playing: false))
         let counter = try XCTUnwrap(table as? PlaylistRefreshTable)
@@ -93,7 +111,7 @@ final class PlaylistTableTests: XCTestCase {
 
     func testLibraryDropInsertsAtGapAndRejectsExternalOrStalePayload() async throws {
         let (model,list,library) = try await fixture()
-        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: { _ in }, enqueue: { _ in })
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: { _ in }, enqueue: { _ in })
         let (coordinator,table,scroll) = setup(view)
         let item = NSPasteboardItem()
         item.setData(try LibraryQueueDrag(revision: library.revision, ids: [library.tracks[3].id]).encoded(), forType: .init(LibraryQueueDrag.typeIdentifier))
@@ -106,14 +124,14 @@ final class PlaylistTableTests: XCTestCase {
         let saved = try XCTUnwrap(model.playlists.first)
         XCTAssertEqual(saved.items.map(\.id), [list.items[0].id,library.tracks[3].id,list.items[1].id,list.items[2].id])
         var changed = library; changed.folders[0].revision = "new"
-        coordinator.update(PlaylistTable(playlist: saved, library: changed, model: model, currentID: nil, isPlaying: false, play: { _ in }, enqueue: { _ in }), scroll: scroll)
+        coordinator.update(PlaylistTable(playlist: saved, library: changed, model: model, currentID: nil, playbackState: .paused, play: { _ in }, enqueue: { _ in }), scroll: scroll)
         XCTAssertFalse(coordinator.tableView(table, acceptDrop: info, row: 0, dropOperation: .above))
     }
     func testActivationCommitsClickedTargetBeforeStartingPlayback() async throws {
         let (model,list,library) = try await fixture()
         weak var actionTable: NSTableView?
         var started: [String] = [], selectedAtStart = IndexSet()
-        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: {
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: {
             started.append($0); selectedAtStart = actionTable?.selectedRowIndexes ?? []
         }, enqueue: { _ in })
         let (coordinator,table,scroll) = setup(view)
@@ -132,7 +150,7 @@ final class PlaylistTableTests: XCTestCase {
         let (model,list,library) = try await fixture()
         var starts: [String] = [], selectionAtStart = IndexSet()
         weak var actionTable: NSTableView?
-        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: {
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: {
             starts.append($0); selectionAtStart = actionTable?.selectedRowIndexes ?? []
         }, enqueue: { _ in XCTFail("No automatic enqueue") })
         let (coordinator,table,scroll) = setup(view)
@@ -164,7 +182,7 @@ final class PlaylistTableTests: XCTestCase {
         playback.togglePlayback(); try await playbackSettled(playback)
         playback.seek(to: 31); try await playbackSettled(playback)
         var starts: [String] = []
-        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, isPlaying: false, play: { starts.append($0) }, enqueue: { _ in XCTFail("No enqueue") })
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: { starts.append($0) }, enqueue: { _ in XCTFail("No enqueue") })
         let (coordinator,table,scroll) = setup(view)
         table.selectRowIndexes([1], byExtendingSelection: false)
         XCTAssertTrue(starts.isEmpty)
