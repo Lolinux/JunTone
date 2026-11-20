@@ -23,8 +23,8 @@ struct PlaylistSidebar: View {
                         .lineLimit(1).help(playlist.name).tag(MusicDestination.playlist(playlist.id))
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         .contextMenu {
-                            Button("重命名…") { rename(playlist) }.disabled(workspace.playlists.isWorking)
-                            Button("删除播放列表…", role: .destructive) { delete(playlist) }.disabled(workspace.playlists.isWorking)
+                            PlaylistActionItems(playlist: playlist, workspace: workspace,
+                                                rename: { rename(playlist) }, delete: { delete(playlist) })
                         }
                         .listRowBackground(targetedPlaylist == playlist.id ? Color.accentColor.opacity(0.16) : nil)
                         .onDrop(of: [LibraryQueueDrag.contentType], isTargeted: Binding(get: { targetedPlaylist == playlist.id }, set: { hovering in

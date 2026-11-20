@@ -19,10 +19,7 @@ struct PlaylistPane: View {
                     if let first = rows.first(where: { $0.state.canPlay }) { play(first.id) }
                 }.disabled(!rows.contains(where: { $0.state.canPlay }))
                 Menu {
-                    Button("导出 M3U8…") { PlaylistPanels.exportM3U8(playlist, folders: workspace.library.folders, model: workspace.playlists) }
-                    Divider()
-                    Button("重命名…", action: rename)
-                    Button("删除播放列表…", role: .destructive, action: delete)
+                    PlaylistActionItems(playlist: playlist, workspace: workspace, rename: rename, delete: delete)
                 } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("播放列表操作")
                     .disabled(workspace.playlists.isWorking)
@@ -61,5 +58,24 @@ struct PlaylistPane: View {
         let tracks = PlaylistRow.rows(playlist, in: workspace.library.library).filter { ids.contains($0.id) && $0.state.canPlay }.map(\.item.track)
         _ = workspace.playback.enqueue(tracks, bookmarks: workspace.library.playbackBookmarks)
         workspace.isQueueVisible = true
+    }
+}
+
+struct PlaylistActionItems: View {
+    let playlist: SavedPlaylist
+    let workspace: MusicWorkspace
+    let rename: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        Group {
+            Button("导出 M3U8…") {
+                PlaylistPanels.exportM3U8(playlist, folders: workspace.library.folders, model: workspace.playlists)
+            }
+            Divider()
+            Button("重命名…", action: rename)
+            Button("删除播放列表…", role: .destructive, action: delete)
+        }
+        .disabled(workspace.playlists.isWorking)
     }
 }
