@@ -13,7 +13,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         let before = try await index.librarySnapshot()
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE tracks DROP COLUMN album_pinyin; ALTER TABLE tracks DROP COLUMN album_initials; ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; PRAGMA user_version=7", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE tracks DROP COLUMN album_pinyin; ALTER TABLE tracks DROP COLUMN album_initials; ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; DROP TABLE playback_history; PRAGMA user_version=7", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
 
         let fresh = SQLiteLibraryIndex(fileURL: url)
@@ -70,7 +70,7 @@ final class SQLiteLibraryIndexTests: XCTestCase {
         var statement: OpaquePointer?
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &statement, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(statement, 0), 9)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 10)
         sqlite3_finalize(statement)
         let reopened = try requireIndexed(try await SQLiteLibraryIndex(fileURL: url).load())
         XCTAssertEqual(reopened, restored)

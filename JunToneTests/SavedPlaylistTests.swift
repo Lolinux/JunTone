@@ -37,6 +37,49 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertThrowsError(try PlaylistM3U8.decode(Data([0xff]), relativeTo: base))
     }
 
+    @MainActor
+    func testHistoryMigratesFromV9KeepsRepeatedPlaysAndClearsBeforeLaterStarts() async throws {
+        let url = try database()
+        let index = SQLiteLibraryIndex(fileURL: url)
+        _ = try await index.replace(indexFixture(paths: ["a.flac", "b.flac"]))
+        let library = try await index.librarySnapshot()
+        let list = try await index.editPlaylist(.create(id: "kept", name: "仍保留"))[0]
+        let a = library.tracks[0], b = library.tracks[1]
+        let saved = try await index.editPlaylist(.insert(id: list.id, revision: list.revision,
+                                                         items: [PlaylistItem.capture(a, in: library)], at: nil))
+        try sql(url, "DROP TABLE playback_history; PRAGMA user_version=9;")
+        let migrated = SQLiteLibraryIndex(fileURL: url)
+        let model = PlaybackHistoryModel(store: migrated)
+        model.restoreIfNeeded()
+        model.record(a, metadata: TrackMetadata(title: "首次"))
+        model.record(b, metadata: TrackMetadata(title: "中间"))
+        model.record(a, metadata: TrackMetadata(title: "重播"))
+        await model.flush()
+        XCTAssertTrue(model.isLoaded)
+        XCTAssertEqual(model.entries.map(\.title), ["重播", "中间", "首次"])
+        XCTAssertEqual(model.recent.map(\.title), ["重播", "中间"])
+        let reopened = SQLiteLibraryIndex(fileURL: url)
+        let restored = try await reopened.loadHistory()
+        XCTAssertEqual(restored.map(\.id), model.entries.map(\.id))
+        XCTAssertEqual(restored.map(\.track), [a, b, a])
+
+        model.record(a, metadata: TrackMetadata(title: "清空之前"))
+        model.clear()
+        model.record(b, metadata: TrackMetadata(title: "清空之后"))
+        await model.flush()
+        XCTAssertFalse(model.isClearing)
+        XCTAssertEqual(model.entries.map(\.title), ["清空之后"])
+        model.clear()
+        await model.flush()
+        let empty = try await reopened.loadHistory()
+        let stillSaved = try await reopened.loadPlaylists()
+        let stillIndexed = try await reopened.librarySnapshot()
+        XCTAssertTrue(empty.isEmpty)
+        XCTAssertTrue(model.recent.isEmpty)
+        XCTAssertEqual(stillSaved, saved)
+        XCTAssertEqual(stillIndexed, library)
+    }
+
     func testM3U8RoundTripPreservesOrderAndRelinksMovedFileInPlace() async throws {
         let url = try database()
         let root = url.deletingLastPathComponent().appending(path: "音乐", directoryHint: .isDirectory)
@@ -106,7 +149,7 @@ final class SavedPlaylistTests: XCTestCase {
             items: library.tracks.reversed().map { PlaylistItem.capture($0, in: library) }, at: nil))
         try await index.setExcluded([library.tracks[0]], excluded: true)
         var before = try await index.librarySnapshot()
-        try sql(url, stripAlbumColumns + " ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; PRAGMA user_version=6;")
+        try sql(url, stripAlbumColumns + " ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; DROP TABLE playback_history; PRAGMA user_version=6;")
         let reopened = SQLiteLibraryIndex(fileURL: url)
         let after = try await reopened.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
@@ -123,7 +166,7 @@ final class SavedPlaylistTests: XCTestCase {
         try await index.setExcluded([library.tracks[0]], excluded: true)
         var before = try await index.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
-        try sql(url, stripAlbumColumns + " DROP TABLE playlist_items; DROP TABLE playlists; PRAGMA user_version=5")
+        try sql(url, stripAlbumColumns + " DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE playback_history; PRAGMA user_version=5")
         let reopened = SQLiteLibraryIndex(fileURL: url)
         let lists = try await reopened.loadPlaylists()
         let after = try await reopened.librarySnapshot()
@@ -136,7 +179,7 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &row, nil), SQLITE_OK)
         defer { sqlite3_finalize(row) }
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(row, 0), 9)
+        XCTAssertEqual(sqlite3_column_int(row, 0), 10)
     }
 
     func testFailedMigrationRollsBackBothNewSchemaAndOldLibrary() async throws {
@@ -144,7 +187,7 @@ final class SavedPlaylistTests: XCTestCase {
         let url = await index.fileURL
         var before = try await index.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
-        try sql(url, stripAlbumColumns + " DROP TABLE playlists; PRAGMA user_version=5")
+        try sql(url, stripAlbumColumns + " DROP TABLE playlists; DROP TABLE playback_history; PRAGMA user_version=5")
         do { _ = try await index.loadPlaylists(); XCTFail("Conflicting second table") }
         catch { XCTAssertEqual(error as? LibraryIndexError, .databaseUnavailable) }
         var db: OpaquePointer?

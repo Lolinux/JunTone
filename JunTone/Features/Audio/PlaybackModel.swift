@@ -31,6 +31,7 @@ final class PlaybackModel {
     }
 
     @ObservationIgnored var sessionChanged: (@MainActor () -> Void)?
+    @ObservationIgnored var didStartTrack: (@MainActor (LibraryTrack) -> Void)?
     @ObservationIgnored private(set) var activityRevision: UInt64 = 0
     @ObservationIgnored private var resumePosition: TimeInterval?
     @ObservationIgnored private var restoredQueuePending = false
@@ -266,6 +267,7 @@ final class PlaybackModel {
                 let result = try await engine.play()
                 guard self.session == id else { return }
                 self.snapshot = result
+                if result.state == .playing { self.didStartTrack?(track) }
                 self.resumePosition = nil; self.restoredQueuePending = false
                 self.isLoading = false
                 self.operation = nil
@@ -363,6 +365,7 @@ final class PlaybackModel {
 
     private func command(_ command: Command) {
         let id = session
+        let replay = snapshot.state == .ended ? selectedTrack : nil
         commandID = UUID()
         let commandID = commandID
         isCommandRunning = true
@@ -377,6 +380,7 @@ final class PlaybackModel {
                 }
                 guard let self, self.session == id, self.commandID == commandID else { return }
                 self.snapshot = result
+                if case .resume = command, result.state == .playing, let replay { self.didStartTrack?(replay) }
                 self.isCommandRunning = false
                 self.operation = nil
                 self.errorMessage = nil

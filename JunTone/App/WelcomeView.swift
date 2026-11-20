@@ -90,6 +90,9 @@ struct WelcomeView: View {
                         PlaylistPane(playlist: playlist, workspace: workspace,
                                      rename: { playlistEditor = .rename(playlist) }, delete: { pendingPlaylistDeletion = playlist })
                             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                    } else if destination == .history {
+                        PlaybackHistoryPane(workspace: workspace)
+                            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     } else if let page = browsePage {
                         LibraryBrowsePane(catalog: catalog, page: page, openAlbum: openAlbum,
                                           openArtist: { open(.artist($0)) }, openSongs: { open(.songs($0)) },
@@ -128,6 +131,7 @@ struct WelcomeView: View {
         .task {
             library.restoreIfNeeded()
             workspace.playlists.restoreIfNeeded()
+            workspace.history.restoreIfNeeded()
             configureLibrary()
         }
         .task(id: catalogContext) { await buildCatalog() }

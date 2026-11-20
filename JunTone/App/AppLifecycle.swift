@@ -10,6 +10,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
         waiting = true
         Task {
             await workspace.playbackSession.flush()
+            await workspace.history.flush()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

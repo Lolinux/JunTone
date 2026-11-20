@@ -388,13 +388,13 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         try check(sqlite3_busy_timeout(database, 2000), database)
         try execute("PRAGMA foreign_keys=ON", database)
         let version = try schemaVersion(database)
-        guard version <= 9 else { throw LibraryIndexError.unsupportedVersion }
-        if version < 9 {
+        guard version <= 10 else { throw LibraryIndexError.unsupportedVersion }
+        if version < 10 {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
                 // A second index actor may have migrated while we waited for the lock.
                 let current = try schemaVersion(database)
-                guard current <= 9 else { throw LibraryIndexError.unsupportedVersion }
-                if current < 9 { try migrate(database, from: current) }
+                guard current <= 10 else { throw LibraryIndexError.unsupportedVersion }
+                if current < 10 { try migrate(database, from: current) }
             }
         }
         return try body(database)
@@ -437,9 +437,10 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
             try execute("ALTER TABLE tracks ADD COLUMN album_tags_pending INTEGER NOT NULL DEFAULT 1", database)
         }
         if version < 8 { try migrateAlbumSearchKeys(database) }
-        try migratePlaylistPaths(database)
+        if version < 9 { try migratePlaylistPaths(database) }
+        try createHistoryTable(database)
         try Task.checkCancellation()
-        try execute("PRAGMA user_version=9", database)
+        try execute("PRAGMA user_version=10", database)
     }
 
     private func migrateAlbumSearchKeys(_ database: OpaquePointer) throws {

@@ -12,6 +12,7 @@ final class MusicWorkspace {
     let playback: PlaybackModel
     let playbackSession: PlaybackSessionController
     let playlists: PlaylistModel
+    let history: PlaybackHistoryModel
     let lyrics: LyricsModel
     var pendingFolderAdd = false
     let layout = WorkspaceLayoutModel()
@@ -44,6 +45,11 @@ final class MusicWorkspace {
         self.playback = playback; self.library = library
         self.playbackSession = PlaybackSessionController(model: playback)
         self.playlists = PlaylistModel(store: index)
+        let history = PlaybackHistoryModel(store: index)
+        self.history = history
+        playback.didStartTrack = { [weak history, weak library] track in
+            history?.record(track, metadata: library?.library.metadata[track.id] ?? TrackMetadata())
+        }
         self.lyrics = LyricsModel()
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.publisher(for: name).sink { [weak library] _ in

@@ -649,6 +649,40 @@ final class PlaybackModelTests: XCTestCase {
         model.reset(); try await settle(model)
     }
 
+    func testHistoryEventFiresForActualStartsNaturalAdvanceAndReplayOnly() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles(failedPath: "missing.flac"))
+        let a = LibraryTrack(relativePath: "one.flac", sourceID: "source")
+        let b = LibraryTrack(relativePath: "two.flac", sourceID: "source")
+        let missing = LibraryTrack(relativePath: "missing.flac", sourceID: "source")
+        let bookmarks = ["source": Data([1])]
+        var starts: [LibraryTrack] = []
+        model.didStartTrack = { starts.append($0) }
+
+        model.enqueue([a, b], bookmarks: bookmarks)
+        XCTAssertTrue(starts.isEmpty)
+        model.play(a, in: [a, b], bookmarks: bookmarks)
+        try await settle(model)
+        XCTAssertEqual(starts, [a])
+        model.togglePlayback(); try await settle(model)
+        model.seek(to: 12); try await settle(model)
+        model.togglePlayback(); try await settle(model)
+        XCTAssertEqual(starts, [a])
+
+        await engine.complete()
+        try await waitUntil { starts.count == 2 }
+        XCTAssertEqual(starts, [a, b])
+        await engine.complete()
+        try await waitUntil { model.snapshot.state == .ended }
+        model.togglePlayback(); try await settle(model)
+        XCTAssertEqual(starts, [a, b, b])
+
+        model.play(missing, in: [missing], bookmarks: bookmarks)
+        try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .failed)
+        XCTAssertEqual(starts, [a, b, b])
+    }
+
     private func settle(_ model: PlaybackModel) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while (model.isLoading || model.isCommandRunning) && ContinuousClock.now < deadline {
