@@ -90,7 +90,7 @@ struct WelcomeView: View {
                         PlaylistPane(playlist: playlist, workspace: workspace,
                                      rename: { playlistEditor = .rename(playlist) }, delete: { pendingPlaylistDeletion = playlist })
                             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
-                    } else if destination == .history {
+                    } else if destination == .recent {
                         PlaybackHistoryPane(workspace: workspace)
                             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     } else if let page = browsePage {

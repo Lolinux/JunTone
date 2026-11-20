@@ -90,7 +90,7 @@ final class PlaybackHistoryModel {
                 errorMessage = nil
             } catch {
                 if case .clear = change { errorMessage = "清空失败，请重试。" }
-                else { errorMessage = "无法读取或保存播放历史。" }
+                else { errorMessage = "无法读取或保存最近播放。" }
                 AppLog.persistence.error("Playback history operation failed")
             }
             if case .clear = change { isClearing = false }
