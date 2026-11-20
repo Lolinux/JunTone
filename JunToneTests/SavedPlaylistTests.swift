@@ -25,6 +25,70 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
     }
 
+    func testM3U8DecodesRelativeAbsoluteAndForeignReferencesWithoutOpeningThem() throws {
+        let base = URL(fileURLWithPath: "/test/播放列表", isDirectory: true)
+        let text = "\u{feff}#EXTM3U\r\n#EXTINF:-1,带逗号,的标题\r\n./# 中文.flac\r\nfile:///test/Other%20Music/a.flac\r\nC:\\Music\\old.flac\r\nhttps://example.invalid/audio.flac\r\n"
+        let entries = try PlaylistM3U8.decode(Data(text.utf8), relativeTo: base)
+        XCTAssertEqual(entries.map(\.path), ["/test/播放列表/# 中文.flac", "/test/Other Music/a.flac", "C:\\Music\\old.flac", "https://example.invalid/audio.flac"])
+        XCTAssertEqual(entries[0].title, "带逗号,的标题")
+        XCTAssertThrowsError(try PlaylistM3U8.decode(Data("#EXTM3U\n#EXT-X-TARGETDURATION:5\nsegment.ts".utf8), relativeTo: base)) {
+            XCTAssertEqual($0 as? PlaylistTransferError, .streamManifest)
+        }
+        XCTAssertThrowsError(try PlaylistM3U8.decode(Data([0xff]), relativeTo: base))
+    }
+
+    func testM3U8RoundTripPreservesOrderAndRelinksMovedFileInPlace() async throws {
+        let url = try database()
+        let root = url.deletingLastPathComponent().appending(path: "音乐", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for name in ["首曲.flac", "# 中间.flac", "尾曲.flac"] {
+            try MetadataTestFixtures.writeFLAC(to: root.appending(path: name), tags: ["TITLE": name])
+        }
+        let index = SQLiteLibraryIndex(fileURL: url)
+        let access = MultiFolderAccess()
+        let service = MusicLibraryService(index: index, access: access, metadata: TrackMetadataService(files: PlaybackFileAccess(access: access)))
+        let library = try await service.perform(.add([root]), progress: nil, changed: nil).snapshot
+        let paths = ["首曲.flac", "# 中间.flac", "尾曲.flac"]
+        let items = try paths.map { name in
+            PlaylistItem.capture(try XCTUnwrap(library.tracks.first { $0.relativePath == name }), in: library)
+        }
+        let original = try await created(index, name: "固定顺序")
+        let lists = try await index.editPlaylist(.insert(id: original.id, revision: original.revision, items: items, at: nil))
+        let exchange = PlaylistFileExchange()
+        let exported = root.appending(path: "固定顺序.m3u8")
+        try await exchange.write(lists[0], folders: library.folders, to: exported)
+        XCTAssertTrue(try String(contentsOf: exported, encoding: .utf8).contains("./# 中间.flac"))
+        let entries = try await exchange.read(exported)
+        let imported = try await index.editPlaylist(.importM3U8(id: "import", name: original.name, entries: entries + [entries[0]]))
+        XCTAssertEqual(imported[1].name, "固定顺序 (2)")
+        XCTAssertEqual(imported[1].items.map(\.id), items.map(\.id))
+
+        let moved = root.appending(path: "重命名.flac")
+        try FileManager.default.moveItem(at: root.appending(path: paths[1]), to: moved)
+        let scanned = try await service.perform(.update(nil), progress: nil, changed: nil).snapshot
+        XCTAssertEqual(PlaylistRow.rows(imported[1], in: scanned).map(\.state), [.available, .missing, .available])
+
+        let unresolved = try await index.editPlaylist(.importM3U8(id: "missing", name: "缺失", entries: entries))[2]
+        XCTAssertEqual(PlaylistRow.rows(unresolved, in: scanned).map(\.state), [.available, .unlinked, .available])
+        XCTAssertEqual(unresolved.items[1].pathHint, entries[1].path)
+        let reencoded = try PlaylistM3U8.encode(unresolved, folders: scanned.folders, relativeTo: root)
+        XCTAssertEqual(try PlaylistM3U8.decode(reencoded, relativeTo: root).map(\.path), entries.map(\.path))
+
+        do {
+            _ = try await index.editPlaylist(.relink(id: "missing", revision: unresolved.revision, item: unresolved.items[1].id, path: entries[0].path))
+            XCTFail("Replacement already in the list")
+        } catch { XCTAssertEqual(error as? PlaylistTransferError, .alreadyInList) }
+
+        for list in [imported[1], unresolved] {
+            _ = try await index.editPlaylist(.relink(id: list.id, revision: list.revision, item: list.items[1].id, path: moved.path))
+        }
+        let reopened = try await SQLiteLibraryIndex(fileURL: url).loadPlaylists()
+        let expected = [paths[0], moved.lastPathComponent, paths[2]]
+        XCTAssertEqual(reopened[1].items.map(\.track.relativePath), expected)
+        XCTAssertEqual(reopened[2].items.map(\.track.relativePath), expected)
+        XCTAssertEqual(reopened[0].items.map(\.track.relativePath), paths)
+    }
+
     private let stripAlbumColumns = """
         ALTER TABLE tracks DROP COLUMN album_pinyin;
         ALTER TABLE tracks DROP COLUMN album_initials;
@@ -42,7 +106,7 @@ final class SavedPlaylistTests: XCTestCase {
             items: library.tracks.reversed().map { PlaylistItem.capture($0, in: library) }, at: nil))
         try await index.setExcluded([library.tracks[0]], excluded: true)
         var before = try await index.librarySnapshot()
-        try sql(url, stripAlbumColumns + " PRAGMA user_version=6;")
+        try sql(url, stripAlbumColumns + " ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; PRAGMA user_version=6;")
         let reopened = SQLiteLibraryIndex(fileURL: url)
         let after = try await reopened.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
@@ -72,7 +136,7 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &row, nil), SQLITE_OK)
         defer { sqlite3_finalize(row) }
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(row, 0), 8)
+        XCTAssertEqual(sqlite3_column_int(row, 0), 9)
     }
 
     func testFailedMigrationRollsBackBothNewSchemaAndOldLibrary() async throws {

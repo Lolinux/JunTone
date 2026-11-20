@@ -6,12 +6,16 @@ struct PlaylistItem: Identifiable, Equatable, Sendable {
     let artist: String?
     let album: String?
     let sourceName: String
+    var pathHint: String? = nil
+    var isUnlinked = false
     var id: String { track.id }
 
     static func capture(_ track: LibraryTrack, in library: MusicLibrarySnapshot) -> Self {
         let metadata = library.metadata[track.id] ?? TrackMetadata()
+        let folder = library.folders.first { $0.id == track.sourceID }
         return Self(track: track, title: metadata.title, artist: metadata.artist, album: metadata.album,
-                    sourceName: library.folders.first { $0.id == track.sourceID }?.name ?? "未知来源")
+                    sourceName: folder?.name ?? "未知来源",
+                    pathHint: folder.flatMap { PlaylistM3U8.localPath(root: $0.location, relative: track.relativePath) })
     }
 }
 
@@ -65,6 +69,8 @@ enum PlaylistEdit: Sendable {
     case insert(id: String, revision: String, items: [PlaylistItem], at: Int?)
     case remove(id: String, revision: String, items: Set<String>)
     case reorder(id: String, revision: String, order: [String])
+    case importM3U8(id: String, name: String, entries: [PlaylistImportEntry])
+    case relink(id: String, revision: String, item: String, path: String)
 }
 
 protocol PlaylistStoring: Sendable {
@@ -73,7 +79,7 @@ protocol PlaylistStoring: Sendable {
 }
 
 enum PlaylistItemState: Equatable {
-    case available, offline, needsAuthorization, checking, excluded, missing, sourceRemoved
+    case available, offline, needsAuthorization, checking, excluded, missing, sourceRemoved, unlinked
     var title: String? {
         switch self {
         case .available: nil
@@ -81,11 +87,12 @@ enum PlaylistItemState: Equatable {
         case .needsAuthorization: "需要授权"
         case .checking: "正在检查来源"
         case .excluded: "已从音乐库排除"
-        case .missing: "未找到歌曲"
+        case .missing, .unlinked: "未找到歌曲"
         case .sourceRemoved: "来源已移除"
         }
     }
     var canPlay: Bool { self == .available }
+    var canRelink: Bool { self == .missing || self == .sourceRemoved || self == .unlinked }
 }
 
 struct PlaylistRow: Identifiable {
@@ -101,7 +108,8 @@ struct PlaylistRow: Identifiable {
         return playlist.items.map { item in
             let folder = item.track.sourceID.flatMap { folders[$0] }
             let state: PlaylistItemState
-            if folder == nil { state = .sourceRemoved }
+            if item.isUnlinked { state = .unlinked }
+            else if folder == nil { state = .sourceRemoved }
             else if library.excludedIDs.contains(item.id) { state = .excluded }
             else if !known.contains(item.id) { state = .missing }
             else {

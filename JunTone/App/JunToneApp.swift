@@ -18,6 +18,12 @@ struct JunToneApp: App {
         .defaultSize(width: 960, height: 640)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .newItem) {
+                if let workspace {
+                    Button("导入播放列表…") { PlaylistPanels.importM3U8(workspace.playlists) }
+                        .disabled(!workspace.playlists.isLoaded || workspace.playlists.isWorking)
+                }
+            }
             CommandGroup(after: .sidebar) {
                 if let workspace {
                     Button(workspace.isLyricsVisible ? "隐藏歌词" : "显示歌词") { workspace.isLyricsVisible.toggle() }

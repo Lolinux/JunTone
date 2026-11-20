@@ -19,16 +19,24 @@ struct PlaylistPane: View {
                     if let first = rows.first(where: { $0.state.canPlay }) { play(first.id) }
                 }.disabled(!rows.contains(where: { $0.state.canPlay }))
                 Menu {
+                    Button("导出 M3U8…") { PlaylistPanels.exportM3U8(playlist, folders: workspace.library.folders, model: workspace.playlists) }
+                    Divider()
                     Button("重命名…", action: rename)
                     Button("删除播放列表…", role: .destructive, action: delete)
                 } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("播放列表操作")
                     .disabled(workspace.playlists.isWorking)
             }.padding(20)
+            if workspace.playlists.createdID == playlist.id, workspace.playlists.duplicateImports > 0 {
+                Text("重复的歌曲路径已合并，保留首次出现的位置。")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.bottom, 8)
+            }
             Divider()
             PlaylistTable(playlist: playlist, library: workspace.library.library, model: workspace.playlists,
                           currentID: workspace.playback.selectedTrack?.id, playbackState: workspace.playback.snapshot.state,
-                          play: play, enqueue: enqueue)
+                          play: play, enqueue: enqueue,
+                          relink: { PlaylistPanels.relink($0, in: playlist, model: workspace.playlists) })
                 .overlay {
                     if playlist.items.isEmpty {
                         ContentUnavailableView("收藏喜欢的歌曲", systemImage: "music.note.list",

@@ -147,7 +147,7 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
         XCTAssertEqual(sqlite3_column_int(row,0), 4)
         sqlite3_finalize(row)
-        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=8", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version=9", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let after = try await index.load()
         XCTAssertEqual(after, before)
