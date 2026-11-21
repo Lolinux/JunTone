@@ -55,7 +55,7 @@ struct PlaylistPane: View {
         workspace.playback.play(track, in: tracks, bookmarks: workspace.library.playbackBookmarks)
     }
     private func enqueue(_ ids: Set<String>) {
-        let tracks = PlaylistRow.rows(playlist, in: workspace.library.library).filter { ids.contains($0.id) && $0.state.canPlay }.map(\.item.track)
+        let tracks = PlaylistRow.rows(playlist, in: workspace.library.library).filter { ids.contains($0.id) && $0.state.canPlay }.map(\.track)
         _ = workspace.playback.enqueue(tracks, bookmarks: workspace.library.playbackBookmarks)
         workspace.isQueueVisible = true
     }

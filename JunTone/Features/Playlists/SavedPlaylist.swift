@@ -13,7 +13,7 @@ struct PlaylistItem: Identifiable, Equatable, Sendable {
     static func capture(_ track: LibraryTrack, in library: MusicLibrarySnapshot) -> Self {
         let metadata = library.metadata[track.id] ?? TrackMetadata()
         let folder = library.folders.first { $0.id == track.sourceID }
-        return Self(track: track, title: metadata.title, artist: metadata.artist, album: metadata.album,
+        return Self(track: track.reference, title: metadata.title, artist: metadata.artist, album: metadata.album,
                     sourceName: folder?.name ?? "未知来源",
                     pathHint: folder.flatMap { PlaylistM3U8.localPath(root: $0.location, relative: track.relativePath) })
     }
@@ -97,6 +97,7 @@ enum PlaylistItemState: Equatable {
 
 struct PlaylistRow: Identifiable {
     let item: PlaylistItem
+    let track: LibraryTrack
     let metadata: TrackMetadata
     let sourceName: String
     let state: PlaylistItemState
@@ -104,14 +105,14 @@ struct PlaylistRow: Identifiable {
 
     static func rows(_ playlist: SavedPlaylist, in library: MusicLibrarySnapshot) -> [Self] {
         let folders = Dictionary(uniqueKeysWithValues: library.folders.map { ($0.id, $0) })
-        let known = Set(library.tracks.map(\.id))
+        let known = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
         return playlist.items.map { item in
             let folder = item.track.sourceID.flatMap { folders[$0] }
             let state: PlaylistItemState
             if item.isUnlinked { state = .unlinked }
             else if folder == nil { state = .sourceRemoved }
             else if library.excludedIDs.contains(item.id) { state = .excluded }
-            else if !known.contains(item.id) { state = .missing }
+            else if known[item.id] == nil { state = .missing }
             else {
                 switch folder!.state {
                 case .available, .updateFailed: state = .available
@@ -120,13 +121,14 @@ struct PlaylistRow: Identifiable {
                 case .unknown: state = .checking
                 }
             }
-            return Self(item: item, metadata: library.metadata[item.id] ?? TrackMetadata(title: item.title, artist: item.artist, album: item.album),
+            return Self(item: item, track: known[item.id] ?? item.track,
+                        metadata: library.metadata[item.id] ?? TrackMetadata(title: item.title, artist: item.artist, album: item.album),
                         sourceName: folder?.name ?? item.sourceName, state: state)
         }
     }
 
     static func playbackTracks(_ rows: [Self], startingAt id: String) -> [LibraryTrack]? {
         guard rows.contains(where: { $0.id == id && $0.state.canPlay }) else { return nil }
-        return rows.filter { $0.state.canPlay }.map(\.item.track)
+        return rows.filter { $0.state.canPlay }.map(\.track)
     }
 }

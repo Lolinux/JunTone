@@ -66,7 +66,7 @@ final class PlaybackModel {
     deinit { operation?.cancel(); ticker?.cancel(); volumeTask?.cancel() }
 
     var sessionCheckpoint: PlaybackSession {
-        PlaybackSession(tracks: queue.tracks, currentID: selectedTrack?.id,
+        PlaybackSession(tracks: queue.tracks.map(\.reference), currentID: selectedTrack?.id,
                         position: selectedTrack == nil ? 0 : snapshot.position,
                         duration: selectedTrack == nil ? 0 : snapshot.duration)
     }

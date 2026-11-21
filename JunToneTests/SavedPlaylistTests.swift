@@ -47,7 +47,7 @@ final class SavedPlaylistTests: XCTestCase {
         let a = library.tracks[0], b = library.tracks[1]
         let saved = try await index.editPlaylist(.insert(id: list.id, revision: list.revision,
                                                          items: [PlaylistItem.capture(a, in: library)], at: nil))
-        try sql(url, "DROP TABLE playback_history; PRAGMA user_version=9;")
+        try sql(url, "DROP TABLE playback_history; ALTER TABLE tracks DROP COLUMN cue; PRAGMA user_version=9;")
         let migrated = SQLiteLibraryIndex(fileURL: url)
         let model = PlaybackHistoryModel(store: migrated)
         model.restoreIfNeeded()
@@ -149,7 +149,7 @@ final class SavedPlaylistTests: XCTestCase {
             items: library.tracks.reversed().map { PlaylistItem.capture($0, in: library) }, at: nil))
         try await index.setExcluded([library.tracks[0]], excluded: true)
         var before = try await index.librarySnapshot()
-        try sql(url, stripAlbumColumns + " ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; DROP TABLE playback_history; PRAGMA user_version=6;")
+        try sql(url, stripAlbumColumns + " ALTER TABLE playlist_items DROP COLUMN path_hint; ALTER TABLE playlist_items DROP COLUMN unlinked; DROP TABLE playback_history; ALTER TABLE tracks DROP COLUMN cue; PRAGMA user_version=6;")
         let reopened = SQLiteLibraryIndex(fileURL: url)
         let after = try await reopened.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
@@ -166,7 +166,7 @@ final class SavedPlaylistTests: XCTestCase {
         try await index.setExcluded([library.tracks[0]], excluded: true)
         var before = try await index.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
-        try sql(url, stripAlbumColumns + " DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE playback_history; PRAGMA user_version=5")
+        try sql(url, stripAlbumColumns + " DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE playback_history; ALTER TABLE tracks DROP COLUMN cue; PRAGMA user_version=5")
         let reopened = SQLiteLibraryIndex(fileURL: url)
         let lists = try await reopened.loadPlaylists()
         let after = try await reopened.librarySnapshot()
@@ -179,7 +179,7 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &row, nil), SQLITE_OK)
         defer { sqlite3_finalize(row) }
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(row, 0), 10)
+        XCTAssertEqual(sqlite3_column_int(row, 0), 11)
     }
 
     func testFailedMigrationRollsBackBothNewSchemaAndOldLibrary() async throws {
@@ -187,7 +187,7 @@ final class SavedPlaylistTests: XCTestCase {
         let url = await index.fileURL
         var before = try await index.librarySnapshot()
         before.pendingAlbumTagCount = before.tracks.count
-        try sql(url, stripAlbumColumns + " DROP TABLE playlists; DROP TABLE playback_history; PRAGMA user_version=5")
+        try sql(url, stripAlbumColumns + " DROP TABLE playlists; DROP TABLE playback_history; ALTER TABLE tracks DROP COLUMN cue; PRAGMA user_version=5")
         do { _ = try await index.loadPlaylists(); XCTFail("Conflicting second table") }
         catch { XCTAssertEqual(error as? LibraryIndexError, .databaseUnavailable) }
         var db: OpaquePointer?

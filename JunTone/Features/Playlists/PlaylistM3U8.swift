@@ -6,7 +6,7 @@ struct PlaylistImportEntry: Equatable, Sendable {
 }
 
 enum PlaylistTransferError: LocalizedError, Equatable {
-    case invalidFile, invalidExport, streamManifest, tooLarge, unavailablePath(Int), notInLibrary, alreadyInList, cannotRelink
+    case invalidFile, invalidExport, streamManifest, tooLarge, unavailablePath(Int), cueTrack(Int), notInLibrary, alreadyInList, cannotRelink
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +15,7 @@ enum PlaylistTransferError: LocalizedError, Equatable {
         case .streamManifest: "这个文件是流媒体清单。请选择本地音乐播放列表。"
         case .tooLarge: "播放列表超过 20,000 首或 8 MiB，无法处理。"
         case .unavailablePath(let position): "无法导出第 \(position) 首的路径。请先重新关联这首歌，再导出。"
+        case .cueTrack(let position): "第 \(position) 首是 CUE 分轨。M3U8 导出无法保留分轨的起止位置，请在钧天的播放列表中保留这首歌。"
         case .notInLibrary: "请先将新文件所在目录加入音乐库或更新音乐库，再重新关联。"
         case .alreadyInList: "这首歌已经在当前播放列表中。请选择其他文件。"
         case .cannotRelink: "这条歌曲引用已发生变化，请刷新后重试。"
@@ -61,6 +62,7 @@ enum PlaylistM3U8 {
         let prefix = base.hasSuffix("/") ? base : base + "/"
         for (position, item) in playlist.items.enumerated() {
             try Task.checkCancellation()
+            guard !CUETrack.isReference(item.track.relativePath) else { throw PlaylistTransferError.cueTrack(position + 1) }
             let livePath = item.track.sourceID.flatMap { locations[$0] }.flatMap { localPath(root: $0, relative: item.track.relativePath) }
             guard let path = item.isUnlinked ? item.pathHint : (livePath ?? item.pathHint), validReference(path) else {
                 throw PlaylistTransferError.unavailablePath(position + 1)
@@ -82,7 +84,7 @@ enum PlaylistM3U8 {
     }
 
     static func localPath(root: String, relative: String) -> String? {
-        guard root.hasPrefix("/") else { return nil }
+        guard root.hasPrefix("/"), !CUETrack.isReference(relative) else { return nil }
         return URL(fileURLWithPath: root, isDirectory: true).appending(path: relative).standardizedFileURL.path
     }
 

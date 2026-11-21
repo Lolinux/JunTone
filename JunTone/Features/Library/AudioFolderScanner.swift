@@ -3,7 +3,10 @@ import Foundation
 struct LibraryTrack: Identifiable, Codable, Equatable, Sendable {
     let relativePath: String
     var sourceID: String? = nil
+    var cue: CUETrack? = nil
     var id: String { sourceID.map { "\($0)|\(relativePath)" } ?? relativePath }
+    var audioPath: String { cue?.audioPath ?? relativePath }
+    var reference: Self { Self(relativePath: relativePath, sourceID: sourceID) }
     var title: String { URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent }
 }
 
@@ -12,6 +15,7 @@ struct FolderScanResult: Equatable, Sendable {
     let skippedItemCount: Int
     var tracks: [LibraryTrack] = []
     var fingerprints: [String: LibraryFileFingerprint] = [:]
+    var cueSheets: [String: LibraryFileFingerprint] = [:]
 }
 
 struct FolderEnumerationUpdate: Equatable, Sendable {
@@ -98,6 +102,7 @@ struct AudioFolderScanner: FolderScanning {
         var lastReport = ContinuousClock.now
         var tracks: [LibraryTrack] = []
         var fingerprints: [String: LibraryFileFingerprint] = [:]
+        var cueSheets: [String: LibraryFileFingerprint] = [:]
         for case let file as URL in enumerator {
             try Task.checkCancellation()
             visited += 1
@@ -116,6 +121,9 @@ struct AudioFolderScanner: FolderScanning {
                     let relative = file.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
                     tracks.append(LibraryTrack(relativePath: relative))
                     fingerprints[relative] = LibraryFileFingerprint(values)
+                } else if file.pathExtension.lowercased() == "cue", let fingerprint = LibraryFileFingerprint(values) {
+                    let relative = file.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
+                    cueSheets[relative] = fingerprint
                 }
             } catch {
                 skipped += 1
@@ -124,6 +132,6 @@ struct AudioFolderScanner: FolderScanning {
         try Task.checkCancellation()
         tracks.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
         report(FolderEnumerationUpdate(found: count, visited: visited))
-        return FolderScanResult(audioCount: count, skippedItemCount: skipped, tracks: tracks, fingerprints: fingerprints)
+        return FolderScanResult(audioCount: count, skippedItemCount: skipped, tracks: tracks, fingerprints: fingerprints, cueSheets: cueSheets)
     }
 }

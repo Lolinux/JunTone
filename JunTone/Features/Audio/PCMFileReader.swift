@@ -6,6 +6,8 @@ final class PCMFileReader {
     static let bufferFrames: AVAudioFrameCount = 16_384
     let format: AVAudioFormat
     let length: AVAudioFramePosition
+    private let startFrame: AVAudioFramePosition
+    private let sourceLength: AVAudioFramePosition
     var duration: TimeInterval { Double(length) / format.sampleRate }
     private(set) var decodedFrames: AVAudioFramePosition = 0
     private var file: AVAudioFile?
@@ -14,7 +16,7 @@ final class PCMFileReader {
     private var tailPosition: AVAudioFramePosition?
 
     init(_ lease: ScopedAudioFile) throws {
-        _ = try SupportedAudioFormat.inspect(lease.url)
+        let info = try SupportedAudioFormat.inspect(lease.url)
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: lease.url, commonFormat: .pcmFormatFloat32, interleaved: false) }
         catch { throw PlaybackError.cannotDecode }
@@ -23,23 +25,42 @@ final class PCMFileReader {
               format.channelCount > 0, (Double(file.length) / format.sampleRate).isFinite else {
             throw PlaybackError.cannotDecode
         }
+        let start: AVAudioFramePosition
+        let end: AVAudioFramePosition
+        if let cue = lease.cue {
+            guard info.format == .flac, cue.isValid else { throw PlaybackError.cannotDecode }
+            let first = (Double(cue.start) * format.sampleRate / CUETrack.framesPerSecond).rounded()
+            guard first < Double(file.length) else { throw PlaybackError.cannotDecode }
+            start = AVAudioFramePosition(first)
+            if let boundary = cue.end {
+                let next = (Double(boundary) * format.sampleRate / CUETrack.framesPerSecond).rounded()
+                guard next > first, next < Double(file.length) else { throw PlaybackError.cannotDecode }
+                end = AVAudioFramePosition(next)
+            } else { end = file.length }
+        } else {
+            start = 0
+            end = file.length
+        }
+        if start != 0 { file.framePosition = start }
         self.file = file
         self.lease = lease
         self.format = format
-        length = file.length
+        startFrame = start
+        sourceLength = file.length
+        length = end - start
     }
 
     deinit { close() }
 
-    var position: AVAudioFramePosition { tailPosition ?? file?.framePosition ?? 0 }
+    var position: AVAudioFramePosition { (tailPosition ?? file?.framePosition ?? startFrame) - startFrame }
 
     func seek(to seconds: TimeInterval) throws -> AVAudioFramePosition {
         guard seconds.isFinite else { throw PlaybackError.invalidSeek }
         guard let file else { throw PlaybackError.cannotPlay }
         let frames = min(max(0, seconds * format.sampleRate), Double(length))
         // Compare before converting: Double(Int64.max) rounds outside Int64.
-        let frame = frames >= Double(length) ? length : AVAudioFramePosition(frames.rounded(.down))
-        file.framePosition = frame
+        let frame = seconds >= duration || frames >= Double(length) ? length : AVAudioFramePosition(frames.rounded(.down))
+        file.framePosition = startFrame + frame
         tail = nil; tailPosition = nil
         return frame
     }
@@ -63,13 +84,13 @@ final class PCMFileReader {
         }
         let count = AVAudioFrameCount(min(remaining, AVAudioFramePosition(Self.bufferFrames)))
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw PlaybackError.cannotDecode }
-        let start = position
+        let start = file.framePosition
         do {
             try file.read(into: buffer, frameCount: count)
             guard buffer.frameLength > 0 else { throw PlaybackError.cannotDecode }
         } catch {
             guard let lease else { throw PlaybackError.cannotPlay }
-            tail = try FLACTailRecovery.read(lease.url, at: start, length: length, format: format)
+            tail = try FLACTailRecovery.read(lease.url, at: start, length: sourceLength, format: format)
             tailPosition = start
             return try readNext()
         }

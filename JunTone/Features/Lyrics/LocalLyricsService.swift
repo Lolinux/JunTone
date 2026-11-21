@@ -28,7 +28,7 @@ actor LocalLyricsService: LyricsServing {
                 result.document = document; result.source = "手动关联"
                 return result
             }
-            if let bookmark = request.musicBookmark {
+            if request.track.cue == nil, let bookmark = request.musicBookmark {
                 let location = LyricsLocation(name: "", bookmark: bookmark)
                 let (document, _) = try withLocation(location, directory: true) { root -> LyricsDocument? in
                     let audio = try descendant(request.track.relativePath, of: root)
@@ -57,7 +57,7 @@ actor LocalLyricsService: LyricsServing {
                 } else { result.candidates = matches }
                 if result.document != nil || !result.candidates.isEmpty { return result }
             }
-            if let bookmark = request.musicBookmark {
+            if request.track.cue == nil, let bookmark = request.musicBookmark {
                 let file = try await files.open(request.track, bookmark: bookmark)
                 let document = try await embedded.read(file)
                 try Task.checkCancellation()

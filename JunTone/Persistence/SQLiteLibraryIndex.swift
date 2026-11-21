@@ -25,6 +25,7 @@ enum LibraryIndexError: LocalizedError, Equatable {
 
 /// Connections and statements remain local to synchronous actor operations.
 actor SQLiteLibraryIndex: LibraryIndexStoring {
+    private static let currentSchemaVersion: Int32 = 11
     let fileURL: URL
     let sourceID: String
     private let sourceLocation: String
@@ -54,7 +55,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 var metadata: [String: TrackMetadata] = [:]
                 var fingerprints: [String: LibraryFileFingerprint] = [:]
                 var pendingAlbumTags: Set<String> = []
-                try statement("SELECT relative_path, title, artist, album, artwork, warning, file_size, modified_at, album_artist, disc_number, track_number, album_tags_pending FROM tracks WHERE source_id=? ORDER BY position", database) { row in
+                try statement("SELECT relative_path, title, artist, album, artwork, warning, file_size, modified_at, album_artist, disc_number, track_number, album_tags_pending, cue FROM tracks WHERE source_id=? ORDER BY position", database) { row in
                     try bind(sourceID, to: 1, row, database)
                     while true {
                         try Task.checkCancellation()
@@ -62,7 +63,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         if status == SQLITE_DONE { break }
                         guard status == SQLITE_ROW else { throw failure(database) }
                         guard let path = text(row, 0), validPath(path) else { throw LibraryIndexError.invalidRecord }
-                        tracks.append(LibraryTrack(relativePath: path))
+                        tracks.append(try indexedTrack(path, cue: blob(row, 12)))
                         if sqlite3_column_type(row, 6) != SQLITE_NULL || sqlite3_column_type(row, 7) != SQLITE_NULL {
                             guard sqlite3_column_type(row, 6) == SQLITE_INTEGER,
                                   [SQLITE_INTEGER, SQLITE_FLOAT].contains(sqlite3_column_type(row, 7)),
@@ -150,8 +151,8 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                     try check(sqlite3_step(row), expected: SQLITE_DONE, database)
                 }
                 var keys: [String: RomanizedSearchKey] = [:]
-                let conflict = expectedRevision == nil ? "" : " ON CONFLICT(source_id, relative_path) DO UPDATE SET title=excluded.title, display_title=excluded.display_title, artist=excluded.artist, album=excluded.album, artwork=excluded.artwork, warning=excluded.warning, position=excluded.position, title_pinyin=excluded.title_pinyin, title_initials=excluded.title_initials, artist_pinyin=excluded.artist_pinyin, artist_initials=excluded.artist_initials, file_size=excluded.file_size, modified_at=excluded.modified_at, album_artist=excluded.album_artist, disc_number=excluded.disc_number, track_number=excluded.track_number, album_tags_pending=excluded.album_tags_pending, album_pinyin=excluded.album_pinyin, album_initials=excluded.album_initials"
-                try statement("INSERT INTO tracks(relative_path, title, display_title, artist, album, artwork, warning, position, title_pinyin, title_initials, artist_pinyin, artist_initials, file_size, modified_at, source_id, album_artist, disc_number, track_number, album_tags_pending, album_pinyin, album_initials) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" + conflict, database) { row in
+                let conflict = expectedRevision == nil ? "" : " ON CONFLICT(source_id, relative_path) DO UPDATE SET title=excluded.title, display_title=excluded.display_title, artist=excluded.artist, album=excluded.album, artwork=excluded.artwork, warning=excluded.warning, position=excluded.position, title_pinyin=excluded.title_pinyin, title_initials=excluded.title_initials, artist_pinyin=excluded.artist_pinyin, artist_initials=excluded.artist_initials, file_size=excluded.file_size, modified_at=excluded.modified_at, album_artist=excluded.album_artist, disc_number=excluded.disc_number, track_number=excluded.track_number, album_tags_pending=excluded.album_tags_pending, album_pinyin=excluded.album_pinyin, album_initials=excluded.album_initials, cue=excluded.cue"
+                try statement("INSERT INTO tracks(relative_path, title, display_title, artist, album, artwork, warning, position, title_pinyin, title_initials, artist_pinyin, artist_initials, file_size, modified_at, source_id, album_artist, disc_number, track_number, album_tags_pending, album_pinyin, album_initials, cue) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" + conflict, database) { row in
                     for (position, track) in summary.scan.tracks.enumerated() {
                         try Task.checkCancellation()
                         guard validPath(track.relativePath) else { throw LibraryIndexError.invalidRecord }
@@ -185,6 +186,12 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         let album = searchKey(value.album ?? "", cache: &keys)
                         try bind(album.full, to: 20, row, database)
                         try bind(album.initials, to: 21, row, database)
+                        if let cue = track.cue {
+                            guard cue.isValid, cue.matchesReference(track.relativePath) else { throw LibraryIndexError.invalidRecord }
+                            try bind(JSONEncoder().encode(cue), to: 22, row, database)
+                        } else if CUETrack.isReference(track.relativePath) {
+                            throw LibraryIndexError.invalidRecord
+                        }
                         try check(sqlite3_step(row), expected: SQLITE_DONE, database)
                     }
                 }
@@ -201,7 +208,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return try withConnection { database in
             try statement("""
-                SELECT relative_path FROM tracks
+                SELECT relative_path, cue FROM tracks
                 WHERE source_id=?5 AND EXISTS(SELECT 1 FROM library_root WHERE id=?5 AND revision=?1)
                 AND (instr(lower(display_title), lower(?2)) > 0
                   OR instr(lower(coalesce(artist, '未知艺术家')), lower(?3)) > 0
@@ -220,7 +227,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                     let status = sqlite3_step(row)
                     if status == SQLITE_DONE { break }
                     guard status == SQLITE_ROW, let path = text(row, 0), validPath(path) else { throw failure(database) }
-                    result.append(LibraryTrack(relativePath: path))
+                    result.append(try indexedTrack(path, cue: blob(row, 1)))
                 }
                 return result
             }
@@ -240,13 +247,13 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         result.folders.append(MusicFolder(id: id, name: name, bookmark: bookmark, revision: revision, location: location, volumeID: text(row,5), state: state, trackCount: Int(sqlite3_column_int64(row,7))))
                     }
                 }
-                try statement("SELECT t.relative_path,t.source_id,t.title,t.artist,t.album,t.artwork,t.warning,t.album_artist,t.disc_number,t.track_number,t.album_tags_pending FROM tracks t JOIN library_root r ON t.source_id=r.id ORDER BY r.position,r.id,t.position", database) { row in
+                try statement("SELECT t.relative_path,t.source_id,t.title,t.artist,t.album,t.artwork,t.warning,t.album_artist,t.disc_number,t.track_number,t.album_tags_pending,t.cue FROM tracks t JOIN library_root r ON t.source_id=r.id ORDER BY r.position,r.id,t.position", database) { row in
                     while true {
                         try Task.checkCancellation()
                         let status = sqlite3_step(row)
                         if status == SQLITE_DONE { break }
                         guard status == SQLITE_ROW, let path = text(row,0), validPath(path), let source = text(row,1) else { throw LibraryIndexError.invalidRecord }
-                        let track = LibraryTrack(relativePath: path, sourceID: source)
+                        let track = try indexedTrack(path, source: source, cue: blob(row, 11))
                         result.tracks.append(track)
                         result.metadata[track.id] = trackMetadata(row, startingAt: 2, albumFields: 7)
                         if sqlite3_column_int(row, 10) != 0 { result.pendingAlbumTagCount += 1 }
@@ -280,7 +287,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 }
                 guard tokens.joined(separator: "|") == revision else { return [] }
                 return try statement("""
-                    SELECT t.relative_path, t.source_id FROM tracks t JOIN library_root r ON t.source_id=r.id
+                    SELECT t.relative_path, t.source_id, t.cue FROM tracks t JOIN library_root r ON t.source_id=r.id
                     WHERE (instr(lower(display_title), lower(?1)) > 0
                         OR instr(lower(coalesce(artist, '未知艺术家')), lower(?1)) > 0
                         OR instr(lower(coalesce(album, '')), lower(?1)) > 0
@@ -299,7 +306,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         let status = sqlite3_step(row)
                         if status == SQLITE_DONE { break }
                         guard status == SQLITE_ROW, let path = text(row,0), validPath(path), let source = text(row,1) else { throw failure(database) }
-                        tracks.append(LibraryTrack(relativePath: path, sourceID: source))
+                        tracks.append(try indexedTrack(path, source: source, cue: blob(row, 2)))
                     }
                     return tracks
                 }
@@ -388,13 +395,13 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         try check(sqlite3_busy_timeout(database, 2000), database)
         try execute("PRAGMA foreign_keys=ON", database)
         let version = try schemaVersion(database)
-        guard version <= 10 else { throw LibraryIndexError.unsupportedVersion }
-        if version < 10 {
+        guard version <= Self.currentSchemaVersion else { throw LibraryIndexError.unsupportedVersion }
+        if version < Self.currentSchemaVersion {
             try transaction(database, begin: "BEGIN IMMEDIATE") {
                 // A second index actor may have migrated while we waited for the lock.
                 let current = try schemaVersion(database)
-                guard current <= 10 else { throw LibraryIndexError.unsupportedVersion }
-                if current < 10 { try migrate(database, from: current) }
+                guard current <= Self.currentSchemaVersion else { throw LibraryIndexError.unsupportedVersion }
+                if current < Self.currentSchemaVersion { try migrate(database, from: current) }
             }
         }
         return try body(database)
@@ -438,9 +445,17 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         }
         if version < 8 { try migrateAlbumSearchKeys(database) }
         if version < 9 { try migratePlaylistPaths(database) }
-        try createHistoryTable(database)
+        if version < 10 { try createHistoryTable(database) }
+        if version < 11 { try execute("ALTER TABLE tracks ADD COLUMN cue BLOB", database) }
         try Task.checkCancellation()
-        try execute("PRAGMA user_version=10", database)
+        try execute("PRAGMA user_version=\(Self.currentSchemaVersion)", database)
+    }
+
+    private func indexedTrack(_ path: String, source: String? = nil, cue data: Data?) throws -> LibraryTrack {
+        guard let data else { return LibraryTrack(relativePath: path, sourceID: source) }
+        guard let cue = try? JSONDecoder().decode(CUETrack.self, from: data),
+              cue.isValid, cue.matchesReference(path) else { throw LibraryIndexError.invalidRecord }
+        return LibraryTrack(relativePath: path, sourceID: source, cue: cue)
     }
 
     private func migrateAlbumSearchKeys(_ database: OpaquePointer) throws {

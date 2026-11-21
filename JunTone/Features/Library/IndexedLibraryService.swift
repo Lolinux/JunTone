@@ -53,30 +53,33 @@ actor IndexedLibraryService: LibraryFolderServing {
         try acquire(url)
         defer { access.stopAccess(to: url) }
         await progress?(.enumerating)
-        let scan = try await scanner.scan(url, progress: { update in
+        let discovery = try await scanner.scan(url, progress: { update in
             await progress?(.discovering(found: update.found, visited: update.visited))
         })
-        guard scan.skippedItemCount == 0 else { throw LibraryIndexError.incompleteScan }
+        guard discovery.skippedItemCount == 0 else { throw LibraryIndexError.incompleteScan }
+        let scan = try CUESheet.expand(discovery, root: url, previous: previous?.scan)
         let bookmarkData: Data
         do { bookmarkData = try bookmark ?? access.createBookmark(for: url) }
         catch { throw LibraryFolderError.authorizationInvalid }
         let tracks = scan.tracks
         var reused: [String: TrackMetadata] = [:]
         var pending: [LibraryTrack] = []
+        let oldTracks = Dictionary(uniqueKeysWithValues: (previous?.scan.tracks ?? []).map { ($0.id, $0) })
         for track in tracks {
             try Task.checkCancellation()
             if let fingerprint = scan.fingerprints[track.id], fingerprint == previous?.scan.fingerprints[track.id],
                let value = previous?.indexedMetadata?[track.id], !value.hasReadWarning,
-               previous?.pendingAlbumTags.contains(track.id) == false {
+               previous?.pendingAlbumTags.contains(track.id) == false, oldTracks[track.id]?.cue == track.cue {
                 reused[track.id] = value
             } else { pending.append(track) }
         }
-        let oldPaths = Set(previous?.scan.tracks.map(\.id) ?? [])
+        let oldPaths = Set(oldTracks.keys)
         let newPaths = Set(tracks.map(\.id))
         let added = newPaths.subtracting(oldPaths).count
         let report = LibraryScanReport(added: added, refreshed: pending.count - added, removed: oldPaths.subtracting(newPaths).count, reused: reused.count)
         if let previous, pending.isEmpty, report.removed == 0, scan == previous.scan,
            bookmarkData == previous.bookmarkData, url.lastPathComponent == previous.name {
+            try verifyCUESheets(discovery.cueSheets, root: url)
             try Task.checkCancellation()
             var result = previous
             result.restoredFromIndex = false
@@ -87,6 +90,7 @@ actor IndexedLibraryService: LibraryFolderServing {
         if !pending.isEmpty { await metadata.invalidateCache() }
         let values = try await readPending(pending, root: url, fingerprints: scan.fingerprints, bookmark: bookmarkData, progress: progress)
         try Task.checkCancellation()
+        try verifyCUESheets(discovery.cueSheets, root: url)
         await progress?(.saving)
         let summary = LibraryFolderSummary(name: url.lastPathComponent, scan: scan, bookmarkData: bookmarkData, indexedMetadata: reused.merging(values) { _, fresh in fresh })
         var saved: LibraryFolderSummary
@@ -98,28 +102,39 @@ actor IndexedLibraryService: LibraryFolderServing {
         return saved
     }
 
+    private func verifyCUESheets(_ sheets: [String: LibraryFileFingerprint], root: URL) throws {
+        for (path, fingerprint) in sheets {
+            try Task.checkCancellation()
+            guard (try? LibraryFileFingerprint.read(root.appending(path: path))) == fingerprint else {
+                throw LibraryIndexError.fileChangedDuringScan
+            }
+        }
+    }
+
     private func readPending(_ tracks: [LibraryTrack], root: URL, fingerprints: [String: LibraryFileFingerprint], bookmark: Data, progress: LibraryProgressHandler?) async throws -> [String: TrackMetadata] {
         guard !tracks.isEmpty else { return [:] }
         let provider = metadata
+        // A single physical FLAC can contribute many virtual rows.
+        let files = Array(Dictionary(grouping: tracks, by: \.audioPath).values)
         await progress?(.metadata(completed: 0, total: tracks.count))
-        return try await withThrowingTaskGroup(of: (String, TrackMetadata).self) { group in
+        return try await withThrowingTaskGroup(of: [(String, TrackMetadata)].self) { group in
             var next = 0
             var values: [String: TrackMetadata] = [:]
             var lastReport = ContinuousClock.now
-            for track in tracks.prefix(4) {
-                group.addTask { try await Self.read(track, root: root, fingerprint: fingerprints[track.id], bookmark: bookmark, provider: provider) }
+            for groupTracks in files.prefix(4) {
+                group.addTask { try await Self.read(groupTracks, root: root, fingerprints: fingerprints, bookmark: bookmark, provider: provider) }
                 next += 1
             }
-            while let (path, value) = try await group.next() {
+            while let results = try await group.next() {
                 try Task.checkCancellation()
-                values[path] = value
+                for (path, value) in results { values[path] = value }
                 if lastReport.duration(to: ContinuousClock.now) >= .milliseconds(100) || values.count == tracks.count {
                     await progress?(.metadata(completed: values.count, total: tracks.count))
                     lastReport = ContinuousClock.now
                 }
-                if next < tracks.count {
-                    let track = tracks[next]
-                    group.addTask { try await Self.read(track, root: root, fingerprint: fingerprints[track.id], bookmark: bookmark, provider: provider) }
+                if next < files.count {
+                    let groupTracks = files[next]
+                    group.addTask { try await Self.read(groupTracks, root: root, fingerprints: fingerprints, bookmark: bookmark, provider: provider) }
                     next += 1
                 }
             }
@@ -127,23 +142,25 @@ actor IndexedLibraryService: LibraryFolderServing {
         }
     }
 
-    nonisolated private static func read(_ track: LibraryTrack, root: URL, fingerprint: LibraryFileFingerprint?, bookmark: Data, provider: any TrackMetadataProviding) async throws -> (String, TrackMetadata) {
+    nonisolated private static func read(_ tracks: [LibraryTrack], root: URL, fingerprints: [String: LibraryFileFingerprint], bookmark: Data, provider: any TrackMetadataProviding) async throws -> [(String, TrackMetadata)] {
         try Task.checkCancellation()
+        guard let track = tracks.first else { return [] }
+        let file = LibraryTrack(relativePath: track.audioPath, sourceID: track.sourceID)
         let value: TrackMetadata
-        do { value = try await provider.metadata(for: track, bookmark: bookmark) }
+        do { value = try await provider.metadata(for: file, bookmark: bookmark) }
         catch {
             if error is CancellationError { throw error }
             AppLog.metadata.warning("Index uses fallback for an unreadable track")
             value = TrackMetadata(hasReadWarning: true)
         }
         try Task.checkCancellation()
-        if let fingerprint {
+        if let fingerprint = fingerprints[track.id] {
             let after: LibraryFileFingerprint?
-            do { after = try LibraryFileFingerprint.read(root.appending(path: track.relativePath)) }
+            do { after = try LibraryFileFingerprint.read(root.appending(path: track.audioPath)) }
             catch { throw LibraryIndexError.fileChangedDuringScan }
             guard fingerprint == after else { throw LibraryIndexError.fileChangedDuringScan }
         }
-        return (track.id, value)
+        return tracks.map { ($0.id, $0.cue?.metadata(from: value) ?? value) }
     }
 
     private func log(_ report: LibraryScanReport, started: ContinuousClock.Instant) {
