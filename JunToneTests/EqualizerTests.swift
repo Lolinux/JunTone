@@ -73,6 +73,22 @@ import XCTest
         XCTAssertEqual(try renderer.response(1000), -4, accuracy: 0.1)
     }
 
+    func testBypassPreservesReplayGainAndPlayerVolume() throws {
+        let renderer = try EQTestRenderer(rate: 48000)
+        let gain = try XCTUnwrap(ReplayGainAdjustment(requested: -6, peak: 1))
+        renderer.player.volume = 0.5
+        var state = EqualizerState(enabled: true)
+        state.curve.setPreamp(-5)
+        state.curve.setGain(3, at: 5) // 1 kHz
+        let baseline = gain.decibels + 20 * log10(Double(renderer.player.volume))
+        for enabled in [true, false, true] {
+            state.enabled = enabled
+            renderer.node.apply(state)
+            let measured = try renderer.response(1000, gain: gain)
+            XCTAssertEqual(measured, baseline + (enabled ? -2.0 : 0), accuracy: 0.1)
+        }
+    }
+
     func testAllBandsAndLiveBypassOnSameGraph() throws {
         let renderer = try EQTestRenderer(rate: 48000)
         var state = EqualizerState()
@@ -120,13 +136,18 @@ private final class EQTestRenderer {
 
     deinit { player.stop(); engine.stop() }
 
-    func response(_ frequency: Float) throws -> Double {
+    func response(_ frequency: Float, gain: ReplayGainAdjustment? = nil) throws -> Double {
         let count = Int(format.sampleRate)
         let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)))
         input.frameLength = input.frameCapacity
         let values = try XCTUnwrap(input.floatChannelData)[0]
         for i in 0..<count {
             values[i] = Float(0.1 * sin(2 * .pi * Double(frequency) * Double(i) / format.sampleRate))
+        }
+        if let gain {
+            var processor = ReplayGainProcessor()
+            processor.reset(to: gain.multiplier)
+            processor.process(input)
         }
         player.scheduleBuffer(input)
         let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
