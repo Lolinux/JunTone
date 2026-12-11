@@ -3,6 +3,8 @@ import Observation
 
 enum FloatingMusicPanel: String, Codable, Sendable { case queue, lyrics }
 
+enum PanelArrangement: String, Codable, Sendable { case queue, lyrics, both }
+
 /// Preferences contain presentation only, never songs, bookmarks or playback.
 struct WorkspaceLayout: Codable, Equatable, Sendable {
     static let sidebarRange = 160.0...280.0
@@ -12,7 +14,11 @@ struct WorkspaceLayout: Codable, Equatable, Sendable {
     var sidebarWidth = 190.0
     var queueWidth = 320.0
     var lyricsWidth = 360.0
-    var panel: FloatingMusicPanel?
+    var panel: PanelArrangement?
+
+    func shows(_ target: FloatingMusicPanel) -> Bool {
+        panel == .both || panel == (target == .lyrics ? .lyrics : .queue)
+    }
 
     func normalized() -> Self {
         var value = self
@@ -68,20 +74,69 @@ struct WorkspaceLayoutPreferences {
 @Observable
 final class WorkspaceLayoutModel {
     private(set) var value: WorkspaceLayout
+    private(set) var templates: [LayoutTemplate] = []
+    private(set) var templatesUnavailable = false
     @ObservationIgnored private let preferences: WorkspaceLayoutPreferences
 
     init(preferences: WorkspaceLayoutPreferences = WorkspaceLayoutPreferences()) {
         self.preferences = preferences
         value = preferences.load()
+        do { templates = try preferences.loadTemplates() }
+        catch {
+            templatesUnavailable = true
+            AppLog.persistence.warning("Layout templates unreadable; keeping stored data")
+        }
     }
 
     func setSidebarVisible(_ visible: Bool) { update { $0.sidebarVisible = visible } }
     func setSidebarWidth(_ width: Double) { update { $0.sidebarWidth = width } }
-    func setPanel(_ panel: FloatingMusicPanel?) { update { $0.panel = panel } }
+    func setPanel(_ panel: PanelArrangement?) { update { $0.panel = panel } }
     func setPanelWidth(_ width: Double, for panel: FloatingMusicPanel) {
         update { if panel == .queue { $0.queueWidth = width } else { $0.lyricsWidth = width } }
     }
-    func reset() { update { $0 = WorkspaceLayout() } }
+    func hide(_ target: FloatingMusicPanel) {
+        guard value.shows(target) else { return }
+        setPanel(value.panel == .both ? (target == .queue ? .lyrics : .queue) : nil)
+    }
+
+    func apply(_ layout: WorkspaceLayout) { update { $0 = layout } }
+    func reset() { apply(LayoutPreset.standard.layout) }
+
+    private func nameTaken(_ name: String) -> Bool {
+        let key = name.lowercased()
+        return LayoutPreset.allCases.contains { $0.rawValue.lowercased() == key }
+            || templates.contains { $0.name.lowercased() == key }
+    }
+
+    func suggestedName(for name: String) -> String {
+        guard nameTaken(name) else { return name }
+        var number = 2
+        while true {
+            let suffix = " \(number)"
+            var base = String(name.prefix(64 - suffix.count))
+            while base.utf8.count + suffix.utf8.count > 512 { base.removeLast() }
+            if !nameTaken(base + suffix) { return base + suffix }
+            number += 1
+        }
+    }
+
+    func saveTemplate(named name: String, layout: WorkspaceLayout? = nil) throws {
+        guard !templatesUnavailable else { throw LayoutTemplateError.collection }
+        let item = LayoutTemplate(name: name.trimmingCharacters(in: .whitespacesAndNewlines), layout: layout ?? value)
+        try item.validate()
+        guard !nameTaken(item.name) else { throw LayoutTemplateError.conflict }
+        let next = templates + [item]
+        try preferences.saveTemplates(next)
+        templates = next
+        apply(item.layout)
+    }
+
+    func deleteTemplate(_ item: LayoutTemplate) throws {
+        guard !templatesUnavailable else { throw LayoutTemplateError.collection }
+        let next = templates.filter { $0 != item }
+        try preferences.saveTemplates(next)
+        templates = next
+    }
 
     private func update(_ change: (inout WorkspaceLayout) -> Void) {
         var next = value

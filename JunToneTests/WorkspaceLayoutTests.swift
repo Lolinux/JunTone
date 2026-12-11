@@ -130,3 +130,123 @@ final class WorkspaceLayoutTests: XCTestCase {
         XCTAssertEqual(sidebar.frame.width, 240, accuracy: 1)
     }
 }
+
+extension WorkspaceLayoutTests {
+    func testOldLayoutAndCombinedPanelTransitions() throws {
+        let prefs = try preferences()
+        let old = #"{"version":1,"sidebarVisible":false,"sidebarWidth":217,"lyricsWidth":411,"queueWidth":350,"panel":"lyrics"}"#
+        prefs.defaults.set(Data(old.utf8), forKey: WorkspaceLayoutPreferences.key)
+        let model = WorkspaceLayoutModel(preferences: prefs)
+        XCTAssertEqual(model.value.panel, .lyrics)
+        XCTAssertEqual(model.value.sidebarWidth, 217)
+        model.setPanel(.both)
+        let reopened = WorkspaceLayoutModel(preferences: prefs)
+        XCTAssertTrue(reopened.value.shows(.lyrics))
+        XCTAssertTrue(reopened.value.shows(.queue))
+        reopened.hide(.lyrics)
+        XCTAssertEqual(reopened.value.panel, .queue)
+        reopened.setPanel(.both)
+        reopened.hide(.queue)
+        XCTAssertEqual(reopened.value.panel, .lyrics)
+        reopened.hide(.lyrics)
+        XCTAssertNil(reopened.value.panel)
+        XCTAssertEqual(reopened.value.lyricsWidth, 411)
+        XCTAssertEqual(reopened.value.queueWidth, 350)
+    }
+
+    func testPresetsSwitchWithoutOverwritingSavedSnapshot() throws {
+        let prefs = try preferences(), model = WorkspaceLayoutModel(preferences: prefs)
+        model.setPanel(.both)
+        model.setPanelWidth(431, for: .queue)
+        let snapshot = model.value
+        try model.saveTemplate(named: "  书房  ")
+        model.apply(LayoutPreset.listening.layout)
+        XCTAssertFalse(model.value.sidebarVisible)
+        XCTAssertEqual(model.value.panel, .lyrics)
+        model.apply(LayoutPreset.organizing.layout)
+        XCTAssertTrue(model.value.sidebarVisible)
+        XCTAssertEqual(model.value.panel, .queue)
+        model.reset()
+        XCTAssertEqual(model.value, LayoutPreset.standard.layout)
+        let reopened = WorkspaceLayoutModel(preferences: prefs)
+        XCTAssertEqual(reopened.templates.map(\.name), ["书房"])
+        let saved = try XCTUnwrap(reopened.templates.first)
+        reopened.apply(saved.layout)
+        XCTAssertEqual(WorkspaceLayoutModel(preferences: prefs).value, snapshot)
+        try reopened.deleteTemplate(saved)
+        XCTAssertTrue(WorkspaceLayoutModel(preferences: prefs).templates.isEmpty)
+        XCTAssertEqual(reopened.value, snapshot)
+    }
+
+    func testTemplateNameConflictsAndLimitsDoNotReplaceTemplates() throws {
+        let model = WorkspaceLayoutModel(preferences: try preferences())
+        try model.saveTemplate(named: "Desk")
+        for name in [" desk ", "默认", "专注听歌", "", "  ", "A\nB", String(repeating: "a", count: 65)] {
+            XCTAssertThrowsError(try model.saveTemplate(named: name))
+        }
+        XCTAssertEqual(model.templates.map(\.name), ["Desk"])
+    }
+
+    func testExportImportRoundTripAndDuplicateNameAreNonDestructive() throws {
+        let model = WorkspaceLayoutModel(preferences: try preferences())
+        model.apply(LayoutPreset.listening.layout)
+        model.setPanelWidth(525, for: .lyrics)
+        let expected = model.value
+        try model.saveTemplate(named: "夜晚")
+        let original = try XCTUnwrap(model.templates.first)
+        let data = try original.encoded()
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["version", "name", "layout"])
+        model.reset()
+        let imported = try LayoutTemplate.decode(data)
+        XCTAssertEqual(imported, original)
+        XCTAssertEqual(model.suggestedName(for: imported.name), "夜晚 2")
+        XCTAssertEqual(model.value, WorkspaceLayout())
+        try model.saveTemplate(named: "夜晚 2", layout: imported.layout)
+        XCTAssertEqual(model.value, expected)
+        XCTAssertEqual(model.templates.count, 2)
+    }
+
+    func testInvalidTemplateFilesAreRejected() throws {
+        let template = LayoutTemplate(name: "影院", layout: LayoutPreset.listening.layout)
+        let data = try template.encoded()
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for invalid in [Data(), Data("{}".utf8), Data(repeating: 32, count: 65537) + data] {
+            XCTAssertThrowsError(try LayoutTemplate.decode(invalid))
+        }
+        for (key, value) in [("version", 2 as Any), ("name", "  " as Any)] {
+            var changed = json
+            changed[key] = value
+            XCTAssertThrowsError(try LayoutTemplate.decode(JSONSerialization.data(withJSONObject: changed)))
+        }
+        let layout = try XCTUnwrap(json["layout"] as? [String: Any])
+        for (key, value) in [("version", 3 as Any), ("panel", "unknown" as Any), ("queueWidth", -1 as Any)] {
+            var changed = layout
+            changed[key] = value
+            json["layout"] = changed
+            XCTAssertThrowsError(try LayoutTemplate.decode(JSONSerialization.data(withJSONObject: json)))
+        }
+    }
+
+    func testCorruptTemplateCollectionCannotBeSilentlyReplaced() throws {
+        let prefs = try preferences()
+        let bytes = Data("bad".utf8)
+        prefs.defaults.set(bytes, forKey: WorkspaceLayoutPreferences.templatesKey)
+        let model = WorkspaceLayoutModel(preferences: prefs)
+        XCTAssertThrowsError(try model.saveTemplate(named: "书房"))
+        XCTAssertEqual(prefs.defaults.data(forKey: WorkspaceLayoutPreferences.templatesKey), bytes)
+        XCTAssertTrue(model.templates.isEmpty)
+    }
+}
+
+extension WorkspaceLayoutTests {
+    func testFileRoundTripAndBoundedRead() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = LayoutTemplate(name: "整理 / 书房", layout: LayoutPreset.organizing.layout)
+        try item.write(to: url)
+        XCTAssertEqual(try LayoutTemplate.read(from: url), item)
+        try (item.encoded() + Data(repeating: 32, count: LayoutTemplate.maximumBytes)).write(to: url)
+        XCTAssertThrowsError(try LayoutTemplate.read(from: url))
+    }
+}
