@@ -123,7 +123,7 @@ struct WelcomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
-        .modifier(LayoutChooser(model: workspace.layout))
+        .modifier(LayoutChooser(model: workspace.layout, appearance: workspace.appearance))
         .background(MainWindowFrameObserver().frame(width: 0, height: 0))
         .task {
             library.restoreIfNeeded()
@@ -342,7 +342,7 @@ struct WelcomeView: View {
                     }.pickerStyle(.inline)
                 } label: {
                     Text(library.folders.first(where: { $0.id == selectedSource })?.name ?? "音乐库")
-                        .font(.title2.weight(.semibold)).lineLimit(1)
+                        .font(workspace.appearance.value.interface.heading).lineLimit(1)
                 }
                 .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("音乐来源")
@@ -376,7 +376,7 @@ struct WelcomeView: View {
                     HStack(spacing: 12) {
                         AlbumArtwork(data: album.artwork, size: 56)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(album.title).font(.title2.weight(.semibold)).lineLimit(1)
+                            Text(album.title).font(workspace.appearance.value.interface.heading).lineLimit(1)
                             if let artist = album.artist { Text(artist).foregroundStyle(.secondary).lineLimit(1) }
                         }
                         Spacer()
@@ -386,11 +386,11 @@ struct WelcomeView: View {
                             })
                     }
                 } else {
-                    Text("专辑").font(.title2.weight(.semibold))
+                    Text("专辑").font(workspace.appearance.value.interface.heading)
                 }
             case .songs(let id):
                 Button("返回艺术家", systemImage: "chevron.left") { open(.artist(id)) }.buttonStyle(.borderless)
-                Text(catalog?.artist(id)?.name ?? "艺术家").font(.title2.weight(.semibold)).lineLimit(1)
+                Text(catalog?.artist(id)?.name ?? "艺术家").font(workspace.appearance.value.interface.heading).lineLimit(1)
             default: EmptyView()
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(20)

@@ -282,3 +282,21 @@ extension MusicLibraryTableTests {
         XCTAssertTrue(state.enqueued.isEmpty)
     }
 }
+
+extension MusicLibraryTableTests {
+    func testChangingTableAppearanceKeepsSelectionAndUpdatesNativeCells() throws {
+        let state = LibrarySelectionFixture(), data = rows()
+        state.selection = [data[1].id, data[3].id]
+        let parent = view(state, rows: data)
+        let (coordinator, table, scroll) = setup(parent)
+        let style = InterfaceStyle(size: .large, density: .spacious)
+        coordinator.update(parent, scroll: scroll, style: style)
+        XCTAssertEqual(table.rowHeight, style.rowHeight)
+        XCTAssertEqual(table.selectedRowIndexes, [1, 3])
+        for column in table.tableColumns {
+            let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: column, row: 3) as? NSTableCellView)
+            XCTAssertEqual(cell.textField?.font?.pointSize, style.size.points)
+        }
+        XCTAssertTrue(state.starts.isEmpty)
+    }
+}

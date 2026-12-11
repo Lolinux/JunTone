@@ -7,11 +7,12 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
     let parent: MusicLibraryTable
     func makeCoordinator() -> Coordinator { Coordinator(parent) }
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
-    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(parent, scroll: scroll) }
+    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(parent, scroll: scroll, style: context.environment.interfaceStyle) }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         private var parent: MusicLibraryTable
+        private var style = InterfaceStyle()
         private var rows: [LibraryTableRow] = []
         private var initialized = false
         private var applying = false
@@ -41,7 +42,7 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             return scroll
         }
 
-        func update(_ parent: MusicLibraryTable, scroll: NSScrollView) {
+        func update(_ parent: MusicLibraryTable, scroll: NSScrollView, style: InterfaceStyle = InterfaceStyle()) {
             #if DEBUG
             let updateStarted = ProcessInfo.processInfo.systemUptime
             defer {
@@ -55,8 +56,17 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             applying = true
             defer { applying = false }
             if !initialized || old.showSource != parent.showSource || old.showSequence != parent.showSequence { configureColumns(table) }
+            let restyle = self.style != style
+            self.style = style
+            if restyle || !initialized || old.showSource != parent.showSource || old.showSequence != parent.showSequence {
+                table.rowHeight = style.rowHeight
+                for column in table.tableColumns {
+                    column.headerCell.font = .systemFont(ofSize: style.size.points - 1, weight: .medium)
+                }
+                table.headerView?.needsDisplay = true
+            }
             if table.sortDescriptors != descriptors(parent.sortOrder) { table.sortDescriptors = descriptors(parent.sortOrder) }
-            if !initialized || rows != parent.rows {
+            if !initialized || restyle || rows != parent.rows {
                 let origin = scroll.contentView.bounds.origin
                 (table as? LibraryNativeTable)?.cancelClickSelection()
                 rows = parent.rows
@@ -105,12 +115,13 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
             let value = rows[row]
             if id.rawValue == "title" {
                 let cell = tableView.makeView(withIdentifier: id, owner: nil) as? LibrarySongCell ?? LibrarySongCell()
-                cell.identifier = id; cell.configure(value)
+                cell.identifier = id; cell.configure(value, size: style.size.points)
                 cell.setMarker(current: value.id == parent.currentTrackID, state: parent.playbackState)
                 return cell
             }
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? LibraryTextCell ?? LibraryTextCell()
             cell.identifier = id
+            cell.textField?.font = .systemFont(ofSize: style.size.points)
             switch id.rawValue {
             case "artist": cell.configure(value.artist)
             case "album": cell.configure(value.album)

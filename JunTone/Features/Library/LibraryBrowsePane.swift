@@ -13,6 +13,7 @@ enum LibraryBrowseDetail: Equatable {
 }
 
 struct LibraryBrowsePane: View {
+    @Environment(\.interfaceStyle) private var style
     let catalog: LibraryCatalog?
     let page: LibraryBrowsePage
     let openAlbum: (LibraryAlbumID) -> Void
@@ -31,7 +32,7 @@ struct LibraryBrowsePane: View {
                     if case .artist = page {
                         Button("艺术家", systemImage: "chevron.left", action: back).buttonStyle(.borderless)
                     }
-                    Text(title).font(.title2.weight(.semibold)).lineLimit(1)
+                    Text(title).font(style.heading).lineLimit(1)
                 }
                 Spacer()
                 if case .artist(let id) = page {
@@ -55,7 +56,7 @@ struct LibraryBrowsePane: View {
                 }
             }.padding(.horizontal, 20).padding(.bottom, 12)
             Divider()
-            if let catalog { entries(catalog) }
+            if let catalog { entries(catalog).environment(\.defaultMinListRowHeight, style.rowHeight) }
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
     }
@@ -118,6 +119,7 @@ struct LibraryBrowsePane: View {
 private struct AlbumCoverButton: View {
     let album: LibraryCatalog.Album
     let action: () -> Void
+    @Environment(\.interfaceStyle) private var style
     @State private var hovering = false
 
     var body: some View {
@@ -138,12 +140,12 @@ private struct AlbumCoverButton: View {
                                           lineWidth: hovering ? 2 : 1)
                     }
                     .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-                Text(album.title).font(.body.weight(.semibold)).lineLimit(1).padding(.top, 10)
+                Text(album.title).font(style.body.weight(.semibold)).lineLimit(1).padding(.top, 10)
                 HStack(spacing: 6) {
                     Text(artist).lineLimit(1)
                     Spacer(minLength: 0)
                     Text("\(album.tracks.count) 首").monospacedDigit().fixedSize()
-                }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 3)
+                }.font(style.caption).foregroundStyle(.secondary).padding(.top, 3)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)

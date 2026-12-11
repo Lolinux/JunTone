@@ -18,6 +18,7 @@ final class MusicWorkspace {
     var songInformation: SongInformation?
     func showInfo(_ info: SongInformation) { songInformation = info }
 
+    let appearance = AppearanceModel()
     let layout = WorkspaceLayoutModel()
     var isQueueVisible: Bool {
         get { layout.value.panel == .queue }

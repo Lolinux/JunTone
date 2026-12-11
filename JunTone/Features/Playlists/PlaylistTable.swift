@@ -67,26 +67,36 @@ struct PlaylistTable: NSViewRepresentable {
         scroll.autohidesScrollers = true; scroll.drawsBackground = false
         return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(self, scroll: scroll) }
+    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(self, scroll: scroll, style: context.environment.interfaceStyle) }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         weak var table: NSTableView?
         private var parent: PlaylistTable
+        private var style = InterfaceStyle()
         private var rows: [PlaylistRow] = []
         private var initialized = false
         private var preparedDragCount = 0
         init(_ parent: PlaylistTable) { self.parent = parent }
-        func update(_ parent: PlaylistTable, scroll: NSScrollView) {
+        func update(_ parent: PlaylistTable, scroll: NSScrollView, style: InterfaceStyle = InterfaceStyle()) {
             let old = self.parent
             let changed = !initialized || old.playlist != parent.playlist || old.library.revision != parent.library.revision || old.library.folders != parent.library.folders
             self.parent = parent
             guard let table else { return }
-            if changed {
+            let restyle = self.style != style
+            self.style = style
+            if restyle || !initialized {
+                table.rowHeight = style.rowHeight
+                for column in table.tableColumns {
+                    column.headerCell.font = .systemFont(ofSize: style.size.points - 1, weight: .medium)
+                }
+                table.headerView?.needsDisplay = true
+            }
+            if changed || restyle {
                 (table as? PlaylistNativeTable)?.cancelClicks()
                 let selected = Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil })
                 let origin = scroll.contentView.bounds.origin
-                rows = PlaylistRow.rows(parent.playlist, in: parent.library)
+                if changed { rows = PlaylistRow.rows(parent.playlist, in: parent.library) }
                 table.reloadData()
                 let keepSelection = old.playlist.id == parent.playlist.id
                 table.selectRowIndexes(IndexSet(rows.indices.filter { keepSelection && selected.contains(rows[$0].id) }), byExtendingSelection: false)
@@ -103,10 +113,10 @@ struct PlaylistTable: NSViewRepresentable {
             guard rows.indices.contains(row), let column = tableColumn?.identifier.rawValue else { return nil }
             let value = rows[row]
             if column == "number" {
-                return PlaylistPositionCell(position: row + 1, current: value.id == parent.currentID, state: parent.playbackState)
+                return PlaylistPositionCell(position: row + 1, current: value.id == parent.currentID, state: parent.playbackState, size: style.size.points)
             }
-            if column == "title" { return PlaylistSongCell(value) }
-            return PlaylistTextCell(column == "artist" ? value.metadata.displayArtist : value.metadata.displayAlbum)
+            if column == "title" { return PlaylistSongCell(value, size: style.size.points) }
+            return PlaylistTextCell(column == "artist" ? value.metadata.displayArtist : value.metadata.displayAlbum, size: style.size.points)
         }
 
         private var selected: Set<String> {

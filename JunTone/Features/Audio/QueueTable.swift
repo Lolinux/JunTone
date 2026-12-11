@@ -41,7 +41,7 @@ struct QueueTable: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.showInfo = showInfo
-        context.coordinator.update(model: model, library: library, scroll: scroll)
+        context.coordinator.update(model: model, library: library, scroll: scroll, style: context.environment.interfaceStyle)
     }
 
     @MainActor
@@ -51,6 +51,7 @@ struct QueueTable: NSViewRepresentable {
         weak var table: NSTableView?
         var showInfo: ((SongInformation) -> Void)?
         private var model: PlaybackModel
+        private var style = InterfaceStyle()
         private var tracks: [LibraryTrack] = []
         private var library = MusicLibrarySnapshot()
         private var queueID: UUID?
@@ -58,11 +59,12 @@ struct QueueTable: NSViewRepresentable {
         private var playbackState: PlaybackState = .idle
         init(model: PlaybackModel) { self.model = model }
 
-        func update(model: PlaybackModel, library: MusicLibrarySnapshot, scroll: NSScrollView) {
+        func update(model: PlaybackModel, library: MusicLibrarySnapshot, scroll: NSScrollView, style: InterfaceStyle = InterfaceStyle()) {
             guard let table else { return }
             self.model = model
             let replaced = queueID != model.queueID
-            let changed = replaced || tracks != model.queue.tracks || currentID != model.selectedTrack?.id || playbackState != model.snapshot.state || self.library.folders != library.folders
+            let restyle = self.style != style
+            let changed = restyle || replaced || tracks != model.queue.tracks || currentID != model.selectedTrack?.id || playbackState != model.snapshot.state || self.library.folders != library.folders
             guard changed else { return }
             let selected = Set(table.selectedRowIndexes.compactMap { tracks.indices.contains($0) ? tracks[$0].id : nil })
             let origin = scroll.contentView.bounds.origin
@@ -76,7 +78,9 @@ struct QueueTable: NSViewRepresentable {
             currentID = model.selectedTrack?.id
             playbackState = model.snapshot.state
             let ids = tracks.map(\.id)
-            if replaced || libraryChanged {
+            self.style = style
+            if restyle || replaced { table.rowHeight = style.queueHeight }
+            if replaced || libraryChanged || restyle {
                 table.reloadData()
             } else if oldIDs == ids {
                 // Playback indicators change at most two cells, never the whole queue.
@@ -108,7 +112,7 @@ struct QueueTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard tracks.indices.contains(row) else { return nil }
             let track = tracks[row]
-            let content = QueueCell(track: track, metadata: library.metadata[track.id] ?? TrackMetadata(), current: currentID == track.id, playbackState: playbackState)
+            let content = QueueCell(style: style, track: track, metadata: library.metadata[track.id] ?? TrackMetadata(), current: currentID == track.id, playbackState: playbackState)
             let identifier = NSUserInterfaceItemIdentifier("queue-cell")
             if let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? QueueCellHost {
                 cell.rootView = content
@@ -248,6 +252,7 @@ private final class QueueCellHost: NSHostingView<QueueCell> {
 }
 
 private struct QueueCell: View {
+    let style: InterfaceStyle
     let track: LibraryTrack
     let metadata: TrackMetadata
     let current: Bool
@@ -257,8 +262,8 @@ private struct QueueCell: View {
             Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
             AlbumArtwork(data: metadata.artwork, size: 30)
             VStack(alignment: .leading, spacing: 4) {
-                Text(metadata.displayTitle(for: track)).lineLimit(1)
-                Text(metadata.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(metadata.displayTitle(for: track)).font(style.body).lineLimit(1)
+                Text(metadata.displayArtist).font(style.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if current { Image(systemName: PlaybackIndicator(state: playbackState).symbol).font(.caption).foregroundStyle(Color.accentColor).accessibilityLabel(PlaybackIndicator(state: playbackState).label) }

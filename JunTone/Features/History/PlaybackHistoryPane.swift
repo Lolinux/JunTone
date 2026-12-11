@@ -27,7 +27,7 @@ struct PlaybackHistoryPane: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("最近播放").font(.title2.weight(.semibold))
+                    Text("最近播放").font(workspace.appearance.value.interface.heading)
                     if !rows.isEmpty {
                         Text("\(rows.count) 首").foregroundStyle(.secondary).monospacedDigit()
                     }
@@ -80,6 +80,7 @@ struct PlaybackHistoryPane: View {
                 } primaryAction: { ids in
                     if let id = ids.first, ids.count == 1 { play(id) }
                 }
+                .environment(\.defaultMinListRowHeight, workspace.appearance.value.interface.rowHeight)
                 .accessibilityIdentifier("playback-history")
             }
         }

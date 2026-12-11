@@ -7,7 +7,7 @@ final class LibraryHeaderCell: NSTableHeaderCell {
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
-        let title = NSAttributedString(string: stringValue, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
+        let title = NSAttributedString(string: stringValue, attributes: [.font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
         let height = title.size().height
         title.draw(in: NSRect(x: cellFrame.minX + inset, y: cellFrame.midY - height / 2, width: max(0, cellFrame.width - inset - 16), height: height))
     }
@@ -73,7 +73,9 @@ final class LibrarySongCell: NSTableCellView {
     }
     convenience init() { self.init(frame: .zero) }
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ row: LibraryTableRow) {
+    func configure(_ row: LibraryTableRow, size: CGFloat = 13) {
+        textField?.font = .systemFont(ofSize: size)
+        subtitle.font = .systemFont(ofSize: size - 2)
         available = row.state.canPlay
         textField?.stringValue = row.title
         subtitle.stringValue = available ? "" : row.state.title

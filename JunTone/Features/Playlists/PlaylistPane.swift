@@ -11,7 +11,7 @@ struct PlaylistPane: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(playlist.name).font(.title2.weight(.semibold)).lineLimit(1)
+                    Text(playlist.name).font(workspace.appearance.value.interface.heading).lineLimit(1)
                     Text("\(playlist.items.count) 首歌曲").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 12)

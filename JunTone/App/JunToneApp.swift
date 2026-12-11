@@ -12,7 +12,7 @@ struct JunToneApp: App {
 
     var body: some Scene {
         Window("钧天 · JunTone", id: "main") {
-            if let workspace { WelcomeView(workspace: workspace).onAppear { lifecycle.workspace = workspace } }
+            if let workspace { WelcomeView(workspace: workspace).workspaceAppearance(workspace.appearance.value).onAppear { lifecycle.workspace = workspace } }
             else { Color.clear }
         }
         .defaultSize(width: 960, height: 640)
@@ -36,8 +36,11 @@ struct JunToneApp: App {
                 }
             }
         }
+        Settings {
+            if let workspace { AppearanceSettings(model: workspace.appearance) }
+        }
         Window("音乐文件夹", id: "music-folders") {
-            if let workspace { MusicFolderManager(workspace: workspace) }
+            if let workspace { MusicFolderManager(workspace: workspace).workspaceAppearance(workspace.appearance.value) }
             else { Color.clear }
         }
         .defaultSize(width: 640, height: 500)

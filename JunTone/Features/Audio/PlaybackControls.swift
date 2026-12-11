@@ -8,6 +8,7 @@ struct PlaybackControls: View {
     var isLyricsVisible = false
     var toggleLyrics: (() -> Void)?
     var sessionNotice: String?
+    @Environment(\.interfaceStyle) private var style
     let showInfo: (SongInformation) -> Void
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
@@ -101,7 +102,7 @@ struct PlaybackControls: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.selectedTrack.map { metadata.displayTitle(for: $0) } ?? "尚未播放")
-                    .font(.body.weight(.semibold)).lineLimit(1)
+                    .font(style.body.weight(.semibold)).lineLimit(1)
                 if model.isLoading {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
@@ -110,7 +111,7 @@ struct PlaybackControls: View {
                     .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(model.selectedTrack == nil ? "选择歌曲，开始聆听" : "\(metadata.displayArtist) · \(metadata.displayAlbum)")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .font(style.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }

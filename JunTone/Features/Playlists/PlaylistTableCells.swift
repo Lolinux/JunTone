@@ -31,11 +31,11 @@ final class PlaylistHeaderCell: NSTableHeaderCell {
 @MainActor
 final class PlaylistTextCell: NSTableCellView {
     private let secondary: Bool
-    init(_ title: String, secondary: Bool = true) {
+    init(_ title: String, secondary: Bool = true, size: CGFloat = 13) {
         self.secondary = secondary
         super.init(frame: .zero)
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
+        label.font = .systemFont(ofSize: size)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = label
@@ -60,7 +60,7 @@ final class PlaylistTextCell: NSTableCellView {
 final class PlaylistPositionCell: NSTableCellView {
     private let symbol = NSImageView()
     private let isCurrent: Bool
-    init(position: Int, current: Bool, state: PlaybackState) {
+    init(position: Int, current: Bool, state: PlaybackState, size: CGFloat = 13) {
         isCurrent = current
         super.init(frame: .zero)
         if current {
@@ -78,7 +78,7 @@ final class PlaylistPositionCell: NSTableCellView {
             ])
         } else {
             let label = NSTextField(labelWithString: "\(position)")
-            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            label.font = .monospacedDigitSystemFont(ofSize: size - 2, weight: .regular)
             label.alignment = .center
             textField = label
             addSubview(label)
@@ -104,7 +104,7 @@ final class PlaylistPositionCell: NSTableCellView {
 final class PlaylistSongCell: NSTableCellView {
     private let subtitle = NSTextField(labelWithString: "")
     private let available: Bool
-    init(_ row: PlaylistRow) {
+    init(_ row: PlaylistRow, size: CGFloat = 13) {
         available = row.state.canPlay
         super.init(frame: .zero)
         let cover = NSImageView()
@@ -117,14 +117,14 @@ final class PlaylistSongCell: NSTableCellView {
         cover.setAccessibilityLabel(artwork == nil ? "暂无专辑封面" : "专辑封面")
         imageView = cover
         let title = NSTextField(labelWithString: row.metadata.displayTitle(for: row.item.track))
-        title.font = .systemFont(ofSize: 13)
+        title.font = .systemFont(ofSize: size)
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = title
         var text: [NSView] = [title]
         if let status = row.state.title {
             subtitle.stringValue = status
-            subtitle.font = .systemFont(ofSize: 11)
+            subtitle.font = .systemFont(ofSize: size - 2)
             subtitle.lineBreakMode = .byTruncatingTail
             text.append(subtitle)
         }
