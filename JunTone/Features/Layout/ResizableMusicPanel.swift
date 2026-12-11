@@ -75,7 +75,7 @@ struct WorkspacePanels: View {
                             workspace.isLyricsVisible = false
                         }
                     case .queue:
-                        PlaybackQueuePanel(model: workspace.playback, library: workspace.library.library) {
+                        PlaybackQueuePanel(model: workspace.playback, library: workspace.library.library, showInfo: workspace.showInfo) {
                             workspace.isQueueVisible = false
                         }
                     }

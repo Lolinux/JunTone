@@ -32,6 +32,26 @@ final class PlaylistTableTests: XCTestCase {
         coordinator.update(view, scroll: scroll)
         return (coordinator,table,scroll)
     }
+    func testInspectMissingPlaylistItemUsesSavedTagsAndHidesSyntheticFilename() async throws {
+        let (model, saved, library) = try await fixture()
+        var list = saved
+        list.items.append(PlaylistItem(track: LibraryTrack(relativePath: "unlinked-id"), title: "原曲",
+                                       artist: "歌手", album: nil, sourceName: "导入", isUnlinked: true))
+        var info: SongInformation?
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: list.items[0].id,
+                                 playbackState: .paused, play: { _ in XCTFail() }, enqueue: { _ in XCTFail() },
+                                 showInfo: { info = $0 })
+        let (coordinator, table, scroll) = setup(view)
+        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+        XCTAssertNil(coordinator.menu(0)?.item(withTitle: "歌曲信息…"))
+        let item = try XCTUnwrap(coordinator.menu(3)?.item(withTitle: "歌曲信息…"))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertEqual(info?.title, "原曲")
+        XCTAssertEqual(info?.artist, "歌手")
+        XCTAssertNil(info?.fileName)
+        withExtendedLifetime(scroll) {}
+    }
+
     func testNativeMultiRowReorderPersistsAndKeepsSelectedIdentities() async throws {
         let (model,list,library) = try await fixture()
         let view = PlaylistTable(playlist: list, library: library, model: model, currentID: nil, playbackState: .paused, play: { _ in XCTFail("Editing must not play") }, enqueue: { _ in XCTFail("Editing must not enqueue") })

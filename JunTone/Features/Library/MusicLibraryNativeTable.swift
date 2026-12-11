@@ -176,7 +176,14 @@ struct MusicLibraryNativeTable: NSViewRepresentable {
                 }
                 let add = NSMenuItem(title: "添加到播放列表", action: nil, keyEquivalent: "")
                 add.submenu = lists; add.isEnabled = !parent.playlistWorking && !parent.playlists.isEmpty
-                menu.addItem(add); menu.addItem(.separator())
+                menu.addItem(add)
+                if ids.count == 1, let showInfo = parent.showInfo {
+                    let target = rows[row]
+                    menu.addItem(item("歌曲信息…", enabled: true) {
+                        showInfo(SongInformation(track: target.track, metadata: target.metadata))
+                    })
+                }
+                menu.addItem(.separator())
                 menu.addItem(item("从音乐库排除…", enabled: !parent.isWorking) { [weak self] in self?.parent.exclude(ids) })
             }
             return menu

@@ -262,3 +262,23 @@ private final class LibraryCountingTable: LibraryNativeTable {
     override var clickedRow: Int { clicked }
     override func reloadData() { reloads += 1; super.reloadData() }
 }
+
+extension MusicLibraryTableTests {
+    func testInfoMenuInspectsClickedOfflineTrackWithoutPlayingOrChangingQueue() throws {
+        let state = LibrarySelectionFixture()
+        var parent = view(state, current: rows()[0].id)
+        var info: SongInformation?
+        parent.showInfo = { info = $0 }
+        let (coordinator, table, scroll) = setup(parent)
+        defer { withExtendedLifetime(scroll) {} }
+        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+        XCTAssertNil(coordinator.menu(1)?.item(withTitle: "歌曲信息…"))
+        let action = try XCTUnwrap(coordinator.menu(3)?.item(withTitle: "歌曲信息…"))
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(action.action), to: action.target, from: action))
+        XCTAssertEqual(info?.title, "歌曲3")
+        XCTAssertEqual(info?.id, rows()[3].id)
+        XCTAssertTrue(state.starts.isEmpty)
+        XCTAssertTrue(state.enqueued.isEmpty)
+    }
+}

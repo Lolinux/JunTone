@@ -33,7 +33,7 @@ struct PlaylistPane: View {
             PlaylistTable(playlist: playlist, library: workspace.library.library, model: workspace.playlists,
                           currentID: workspace.playback.selectedTrack?.id, playbackState: workspace.playback.snapshot.state,
                           play: play, enqueue: enqueue,
-                          relink: { PlaylistPanels.relink($0, in: playlist, model: workspace.playlists) })
+                          relink: { PlaylistPanels.relink($0, in: playlist, model: workspace.playlists) }, showInfo: workspace.showInfo)
                 .overlay {
                     if playlist.items.isEmpty {
                         ContentUnavailableView("收藏喜欢的歌曲", systemImage: "music.note.list",

@@ -71,8 +71,11 @@ struct PlaybackHistoryPane: View {
                     }.width(min: 135, ideal: 170)
                 }
                 .contextMenu(forSelectionType: UUID.self) { ids in
-                    if let id = ids.first, ids.count == 1, rows.contains(where: { $0.id == id && $0.available }) {
-                        Button("重播") { play(id) }
+                    if let id = ids.first, ids.count == 1, let row = rows.first(where: { $0.id == id }) {
+                        if row.available { Button("重播") { play(id) } }
+                        Button("歌曲信息…") {
+                            workspace.showInfo(SongInformation(entry: row.entry, library: workspace.library.library))
+                        }
                     }
                 } primaryAction: { ids in
                     if let id = ids.first, ids.count == 1 { play(id) }

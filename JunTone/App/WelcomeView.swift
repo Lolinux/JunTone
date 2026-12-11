@@ -119,7 +119,7 @@ struct WelcomeView: View {
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
-            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() }, isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() }, sessionNotice: workspace.playbackSession.notice)
+            PlaybackControls(model: playback, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() }, isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() }, sessionNotice: workspace.playbackSession.notice, showInfo: workspace.showInfo)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
@@ -143,6 +143,7 @@ struct WelcomeView: View {
         .onChange(of: workspace.playlists.playlists) {
             if case let .playlist(id) = destination, workspace.playlists.playlist(id) == nil { destination = .library }
         }
+        .sheet(item: Bindable(workspace).songInformation) { SongInformationPanel(info: $0) }
         .sheet(item: $playlistEditor) { editor in
             PlaylistNameSheet(title: editor.playlist == nil ? "新建播放列表" : "重命名播放列表", initialName: editor.playlist?.name ?? suggestedPlaylistName,
                               existingNames: workspace.playlists.playlists.filter { $0.id != editor.playlist?.id }.map(\.name)) { name in
@@ -442,7 +443,7 @@ struct WelcomeView: View {
             let isFiltering = activeAlbumFilter != .all || selectedArtistID != nil || !activeSearch.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ContentUnavailableView(isFiltering ? "没有匹配的歌曲" : (isShowingExcluded ? "没有已排除的歌曲" : "还没有歌曲"), systemImage: isShowingExcluded && !isFiltering ? "checkmark.circle" : "magnifyingglass", description: Text(isFiltering ? "试试清除搜索或更换筛选条件。" : (isShowingExcluded ? "排除的歌曲可以在这里恢复到音乐库。" : "添加音乐文件夹，或更新现有位置。")))
         } else {
-            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, playbackState: playback.snapshot.state, isExcluded: isShowingExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: activeAlbumID == nil ? $sortOrder : $albumSortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist, isPreparing: rowModel.isPreparing, showSequence: activeAlbumID != nil)
+            MusicLibraryTable(rows: rows, currentTrackID: playback.selectedTrack?.id, playbackState: playback.snapshot.state, isExcluded: isShowingExcluded, isWorking: library.isWorking, showSource: showSourceColumn, libraryRevision: library.library.revision, selection: $selectedTracks, sortOrder: activeAlbumID == nil ? $sortOrder : $albumSortOrder, play: play, enqueue: enqueue, exclude: exclude, restore: restore, playlists: workspace.playlists.playlists, playlistWorking: workspace.playlists.isWorking, addToPlaylist: addToPlaylist, isPreparing: rowModel.isPreparing, showSequence: activeAlbumID != nil, showInfo: workspace.showInfo)
         }
     }
 }

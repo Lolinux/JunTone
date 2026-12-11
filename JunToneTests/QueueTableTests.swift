@@ -100,6 +100,26 @@ final class QueueTableTests: XCTestCase {
         model.reset(); try await settle(model)
     }
 
+    func testQueueInfoUsesClickedRowAndPreservesPlaybackAndQueue() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        let library = MusicLibrarySnapshot(tracks: tracks, metadata: [tracks[2].id: TrackMetadata(title: "第三首")])
+        let (coordinator, table, scroll) = setup(model, library: library)
+        var info: SongInformation?
+        coordinator.showInfo = { info = $0 }
+        table.selectRowIndexes([0, 1], byExtendingSelection: false)
+        XCTAssertNil(coordinator.menu(row: 1)?.item(withTitle: "歌曲信息…"))
+        let item = try XCTUnwrap(coordinator.menu(row: 2)?.item(withTitle: "歌曲信息…"))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertEqual(info?.title, "第三首")
+        XCTAssertEqual(model.selectedTrack, tracks[0])
+        XCTAssertEqual(model.queue.tracks, tracks)
+        XCTAssertEqual(model.snapshot.state, .playing)
+        withExtendedLifetime(scroll) {}
+        model.reset(); try await settle(model)
+    }
+
     func testQueueMenuOnlyRemovesAndSelectionRemovesMultipleWithoutLibraryMutation() async throws {
         let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
         model.play(tracks[0], in: tracks, bookmark: Data())

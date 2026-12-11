@@ -199,3 +199,45 @@ private actor CountingMetadataReader: TrackMetadataReading {
         return TrackMetadata(title: "读取\(calls)")
     }
 }
+
+extension TrackMetadataTests {
+    func testSongInformationUsesFilenameWithoutInventingMissingSequence() {
+        let track = LibraryTrack(relativePath: "专辑/原名 #1.flac", sourceID: "a")
+        let info = SongInformation(track: track, metadata: TrackMetadata())
+        XCTAssertEqual(info.title, "原名 #1")
+        XCTAssertEqual(info.artist, "未知艺术家")
+        XCTAssertEqual(info.album, "未知专辑")
+        XCTAssertEqual(info.disc, "—")
+        XCTAssertEqual(info.number, "—")
+        XCTAssertEqual(info.fileName, "原名 #1.flac")
+        XCTAssertNil(info.artwork)
+    }
+
+    func testSongInformationForCueUsesTrackTagsAndPhysicalFilename() {
+        let cue = CUETrack(audioPath: "合集/整轨.flac", number: 3, start: 75, end: nil,
+                           sourceDuration: 60, title: "第三轨", artist: "演唱者", album: "合集", albumArtist: "群星")
+        let track = LibraryTrack(relativePath: "合集/整轨.cue/track-3", sourceID: "x", cue: cue)
+        let tags = cue.metadata(from: TrackMetadata(title: "整轨", artwork: Data([3]), discNumber: 2))
+        let info = SongInformation(track: track, metadata: tags)
+        XCTAssertEqual(info.title, "第三轨")
+        XCTAssertEqual(info.artist, "演唱者")
+        XCTAssertEqual(info.albumArtist, "群星")
+        XCTAssertEqual(info.disc, "2")
+        XCTAssertEqual(info.number, "3")
+        XCTAssertEqual(info.fileName, "整轨.flac")
+        XCTAssertEqual(info.artwork, Data([3]))
+    }
+
+    func testRecentInformationResolvesBySourceAndFallsBackToSnapshot() {
+        let track = LibraryTrack(relativePath: "old.flac", sourceID: "one")
+        let entry = PlaybackHistoryEntry(track: track, metadata: TrackMetadata(title: "原名", artist: "原作者"))
+        let other = LibraryTrack(relativePath: "old.flac", sourceID: "other")
+        var library = MusicLibrarySnapshot(tracks: [other], metadata: [other.id: TrackMetadata(title: "另一首")])
+        XCTAssertEqual(SongInformation(entry: entry, library: library).title, "原名")
+        library.tracks.append(track)
+        library.metadata[track.id] = TrackMetadata(title: "新名", trackNumber: 10)
+        let info = SongInformation(entry: entry, library: library)
+        XCTAssertEqual(info.title, "新名")
+        XCTAssertEqual(info.number, "10")
+    }
+}

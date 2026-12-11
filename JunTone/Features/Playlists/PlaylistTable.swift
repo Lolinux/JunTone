@@ -26,6 +26,7 @@ struct PlaylistTable: NSViewRepresentable {
     let play: (String) -> Void
     let enqueue: (Set<String>) -> Void
     var relink: (String) -> Void = { _ in }
+    var showInfo: ((SongInformation) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -134,6 +135,12 @@ struct PlaylistTable: NSViewRepresentable {
             let playable = rows.filter { ids.contains($0.id) && $0.state.canPlay }
             if let first = playable.first { menu.addItem(item("播放", enabled: !parent.model.isWorking) { [weak self] in self?.parent.play(first.id) }) }
             menu.addItem(item("加入队列", enabled: !playable.isEmpty) { [weak self] in self?.parent.enqueue(ids) })
+            if ids.count == 1, let showInfo = parent.showInfo {
+                let target = rows[row]
+                menu.addItem(item("歌曲信息…", enabled: true) {
+                    showInfo(SongInformation(track: target.track, metadata: target.metadata, unlinked: target.item.isUnlinked))
+                })
+            }
             if ids.count == 1, rows[row].state.canRelink {
                 let id = rows[row].id
                 menu.addItem(item("重新关联歌曲…", enabled: !parent.model.isWorking) { [weak self] in self?.parent.relink(id) })

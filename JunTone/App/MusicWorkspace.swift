@@ -15,6 +15,9 @@ final class MusicWorkspace {
     let history: PlaybackHistoryModel
     let lyrics: LyricsModel
     var pendingFolderAdd = false
+    var songInformation: SongInformation?
+    func showInfo(_ info: SongInformation) { songInformation = info }
+
     let layout = WorkspaceLayoutModel()
     var isQueueVisible: Bool {
         get { layout.value.panel == .queue }

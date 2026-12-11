@@ -8,6 +8,7 @@ struct PlaybackControls: View {
     var isLyricsVisible = false
     var toggleLyrics: (() -> Void)?
     var sessionNotice: String?
+    let showInfo: (SongInformation) -> Void
     @State private var isScrubbing = false
     @State private var scrubPosition: TimeInterval = 0
 
@@ -90,7 +91,14 @@ struct PlaybackControls: View {
 
     private var trackInformation: some View {
         HStack(spacing: 12) {
-            AlbumArtwork(data: model.selectedTrack == nil ? nil : metadata.artwork, size: 48)
+            if let track = model.selectedTrack {
+                Button { showInfo(SongInformation(track: track, metadata: metadata)) } label: {
+                    AlbumArtwork(data: metadata.artwork, size: 48)
+                }
+                .buttonStyle(.plain).help("歌曲信息").accessibilityLabel("查看当前歌曲信息")
+            } else {
+                AlbumArtwork(data: nil, size: 48)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.selectedTrack.map { metadata.displayTitle(for: $0) } ?? "尚未播放")
                     .font(.body.weight(.semibold)).lineLimit(1)
@@ -106,7 +114,7 @@ struct PlaybackControls: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .help(model.selectedTrack == nil ? "选择歌曲，开始聆听" : "\(metadata.displayArtist) · \(metadata.displayAlbum)")
     }
 

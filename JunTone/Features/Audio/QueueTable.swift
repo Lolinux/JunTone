@@ -5,6 +5,7 @@ import SwiftUI
 struct QueueTable: NSViewRepresentable {
     let model: PlaybackModel
     let library: MusicLibrarySnapshot
+    let showInfo: (SongInformation) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -39,6 +40,7 @@ struct QueueTable: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.showInfo = showInfo
         context.coordinator.update(model: model, library: library, scroll: scroll)
     }
 
@@ -47,6 +49,7 @@ struct QueueTable: NSViewRepresentable {
         static let dragType = NSPasteboard.PasteboardType("com.juntone.queue-order")
         static let libraryDragType = NSPasteboard.PasteboardType(LibraryQueueDrag.typeIdentifier)
         weak var table: NSTableView?
+        var showInfo: ((SongInformation) -> Void)?
         private var model: PlaybackModel
         private var tracks: [LibraryTrack] = []
         private var library = MusicLibrarySnapshot()
@@ -194,6 +197,12 @@ struct QueueTable: NSViewRepresentable {
             let selected = Set(table.selectedRowIndexes.map { tracks[$0].id })
             let menu = NSMenu()
             menu.autoenablesItems = false
+            if selected.count == 1, let showInfo {
+                let track = tracks[row]
+                let tags = library.metadata[track.id] ?? TrackMetadata()
+                menu.addItem(item("歌曲信息…") { showInfo(SongInformation(track: track, metadata: tags)) })
+                menu.addItem(.separator())
+            }
             menu.addItem(item("从队列移除") { [weak self] in
                 self?.model.removeFromQueue(selected, expectedIDs: ids, queueID: queueID)
             })

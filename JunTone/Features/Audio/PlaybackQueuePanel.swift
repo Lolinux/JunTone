@@ -3,6 +3,7 @@ import SwiftUI
 struct PlaybackQueuePanel: View {
     let model: PlaybackModel
     let library: MusicLibrarySnapshot
+    let showInfo: (SongInformation) -> Void
     let close: () -> Void
 
     var body: some View {
@@ -30,7 +31,7 @@ struct PlaybackQueuePanel: View {
                 }
             }
             Divider()
-            QueueTable(model: model, library: library)
+            QueueTable(model: model, library: library, showInfo: showInfo)
                 .overlay {
                     if tracks.isEmpty {
                         ContentUnavailableView("队列为空", systemImage: "list.bullet.rectangle", description: Text("从音乐库拖入歌曲，或右键选择“加入队列”。"))

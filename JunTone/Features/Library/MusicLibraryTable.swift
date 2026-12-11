@@ -20,6 +20,7 @@ struct MusicLibraryTable: View {
     let addToPlaylist: (String, Set<String>) -> Void
     var isPreparing = false
     var showSequence = false
+    var showInfo: ((SongInformation) -> Void)?
 
     var body: some View {
         MusicLibraryNativeTable(parent: self)
