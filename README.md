@@ -6,11 +6,9 @@ JunTone 是面向 macOS 的本地音乐播放器与可定制音乐工作台。�
 
 ## 当前状态
 
-**开发预览 0.4.0（构建号 57）** 已在 macOS 27.2.1 通过[第四批集中验收](docs/VALIDATION.md#v04-第四批集中验收)，未发现阻塞项。macOS 26 和外接设备实测延期。详见[性能记录](docs/PERFORMANCE.md#v04-集中验收)。
+**当前自用版为 `0.4.0`（构建号 `57`，Git 标签 `v0.4`）。** 本版加入输出设备选择、音源与输出规格、系统播放控制、自动音量平衡和十段均衡器。点击底栏音量图标即可选择设备、打开音频设置或调整均衡器。
 
-支持音频输出选择、音源规格、系统媒体控制、自动音量平衡和十段均衡器。[输出与系统控制验收](docs/VALIDATION.md#v04-第一批音频输出与系统控制) · [自动音量平衡验收](docs/VALIDATION.md#v04-第二批-replaygain-音量平衡) · [均衡器验收](docs/VALIDATION.md#v04-第三批十段均衡器)
-
-**当前自用版为 `0.3.0`（构建号 `52`，Git 标签 `v0.3`）。** 本版加入布局模板、专辑墙、歌曲信息、外观与歌词样式设置，支持新建歌词、逐行打轴和另存 LRC。已在 macOS 27.2.1 通过[集中验收](docs/VALIDATION.md#v03-第五批集中验收)，macOS 26 实测延期。 [发布说明](docs/RELEASE_NOTES.md#juntone-v03-自用版) · [功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md)
+已在 Apple Silicon / macOS 27.2.1 通过[集中验收](docs/VALIDATION.md#v04-第四批集中验收)。macOS 26 实测延期。 [发布说明](docs/RELEASE_NOTES.md#juntone-v04-自用版) · [性能记录](docs/PERFORMANCE.md#v04-集中验收) · [功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md)
 
 应用图标已采用[暂定尖旗 J 形音符设计](Design/AppIcon/README.md)，透明母图与 16–1024 像素 AppIcon 资源已接入 Debug / Release；正常应用与 Finder 显示已核对，刷新应用注册并重开后，用户确认 Dock 已显示新图标。完整浅深色矩阵仍待验证。
 
