@@ -36,6 +36,8 @@ actor NativeAudioEngine: AudioEngine {
     nonisolated static let maximumQueuedBuffers = 3
     private var graph: AVAudioEngine
     private var player: AVAudioPlayerNode
+    private var equalizer: EqualizerNode?
+    private(set) var equalizerState = EqualizerState()
     private var managedOutput: Bool
     private var device: OutputDevice?
     private var outputID: AudioDeviceID?
@@ -71,6 +73,11 @@ actor NativeAudioEngine: AudioEngine {
         self.player = player
         self.volume = volume.isFinite ? min(max(volume, 0), 1) : 0.5
         player.volume = self.volume
+    }
+
+    func setEqualizer(_ value: EqualizerState) {
+        equalizerState = value
+        equalizer?.apply(value)
     }
 
     func setVolume(_ value: Float) {
@@ -121,16 +128,16 @@ actor NativeAudioEngine: AudioEngine {
             outputID = device.id
             outputRate = graph.outputNode.outputFormat(forBus: 0).sampleRate
         }
-        if #available(macOS 27.0, *) {
-            try graph.connectNode(player, to: graph.mainMixerNode, format: reader.format)
-        } else {
-            graph.connect(player, to: graph.mainMixerNode, format: reader.format)
-        }
+        let node = EqualizerNode()
+        equalizer = node
+        try node.connect(player, in: graph, format: reader.format)
+        node.apply(equalizerState)
         player.volume = volume
     }
 
     private func rebuild(_ reader: PCMFileReader) throws {
         // A new graph discards mixer formats negotiated for the previous device.
+        equalizer = nil
         graph = AVAudioEngine()
         player = AVAudioPlayerNode()
         graph.attach(player)
@@ -334,6 +341,7 @@ actor NativeAudioEngine: AudioEngine {
     private func invalidateSchedule() {
         generation = UUID() // stop also invokes callbacks for unscheduled buffers.
         player.stop()
+        equalizer?.reset()
         queuedBufferCount = 0
     }
 
@@ -341,6 +349,8 @@ actor NativeAudioEngine: AudioEngine {
         invalidateSchedule()
         graph.stop()
         graph.disconnectNodeOutput(player)
+        equalizer?.detach(from: graph)
+        equalizer = nil
         activeFile = nil
         gainProcessor.reset(to: 1)
         reader?.close()
