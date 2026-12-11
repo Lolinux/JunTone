@@ -3,7 +3,6 @@ import SwiftUI
 struct PlaybackQueuePanel: View {
     let model: PlaybackModel
     let library: MusicLibrarySnapshot
-    var compact = false
     let close: () -> Void
 
     var body: some View {
@@ -17,7 +16,7 @@ struct PlaybackQueuePanel: View {
                 Button("关闭队列", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("关闭队列")
             }.padding(16)
-            if !tracks.isEmpty && !compact {
+            if !tracks.isEmpty {
                 HStack {
                     Text("拖入添加 · 拖动排序").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -34,12 +33,8 @@ struct PlaybackQueuePanel: View {
             QueueTable(model: model, library: library)
                 .overlay {
                     if tracks.isEmpty {
-                        if compact {
-                            Text("队列为空").foregroundStyle(.secondary).allowsHitTesting(false)
-                        } else {
-                            ContentUnavailableView("队列为空", systemImage: "list.bullet.rectangle", description: Text("从音乐库拖入歌曲，或右键选择“加入队列”。"))
-                                .allowsHitTesting(false)
-                        }
+                        ContentUnavailableView("队列为空", systemImage: "list.bullet.rectangle", description: Text("从音乐库拖入歌曲，或右键选择“加入队列”。"))
+                            .allowsHitTesting(false)
                     }
                 }
         }

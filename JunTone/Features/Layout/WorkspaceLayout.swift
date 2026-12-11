@@ -1,9 +1,19 @@
 import Foundation
 import Observation
 
-enum FloatingMusicPanel: String, Codable, Sendable { case queue, lyrics }
+enum FloatingMusicPanel: String, Codable, Sendable {
+    case queue, lyrics
 
-enum PanelArrangement: String, Codable, Sendable { case queue, lyrics, both }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        // Build 47 could store two stacked panels in preferences and exported templates.
+        guard let panel = Self(rawValue: raw == "both" ? "lyrics" : raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown floating panel")
+        }
+        self = panel
+    }
+}
 
 /// Preferences contain presentation only, never songs, bookmarks or playback.
 struct WorkspaceLayout: Codable, Equatable, Sendable {
@@ -14,11 +24,7 @@ struct WorkspaceLayout: Codable, Equatable, Sendable {
     var sidebarWidth = 190.0
     var queueWidth = 320.0
     var lyricsWidth = 360.0
-    var panel: PanelArrangement?
-
-    func shows(_ target: FloatingMusicPanel) -> Bool {
-        panel == .both || panel == (target == .lyrics ? .lyrics : .queue)
-    }
+    var panel: FloatingMusicPanel?
 
     func normalized() -> Self {
         var value = self
@@ -101,13 +107,9 @@ final class WorkspaceLayoutModel {
 
     func setSidebarVisible(_ visible: Bool) { update { $0.sidebarVisible = visible } }
     func setSidebarWidth(_ width: Double) { update { $0.sidebarWidth = width } }
-    func setPanel(_ panel: PanelArrangement?) { update { $0.panel = panel } }
+    func setPanel(_ panel: FloatingMusicPanel?) { update { $0.panel = panel } }
     func setPanelWidth(_ width: Double, for panel: FloatingMusicPanel) {
         update { if panel == .queue { $0.queueWidth = width } else { $0.lyricsWidth = width } }
-    }
-    func hide(_ target: FloatingMusicPanel) {
-        guard value.shows(target) else { return }
-        setPanel(value.panel == .both ? (target == .queue ? .lyrics : .queue) : nil)
     }
 
     func apply(_ layout: WorkspaceLayout) {

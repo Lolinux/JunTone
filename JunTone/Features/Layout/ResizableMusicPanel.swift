@@ -61,35 +61,28 @@ struct ResizableMusicPanel<Content: View>: View {
     }
 }
 
-/// Both panels float over the detail column. Each keeps its own preferred width.
+/// Overlay one panel at a time without resizing the library.
 struct WorkspacePanels: View {
     let workspace: MusicWorkspace
 
     var body: some View {
-        GeometryReader { geometry in
-            let width = max(0, geometry.size.width - 24)
-            let height = max(0, geometry.size.height - 24)
-            let combined = workspace.layout.value.panel == .both
-            let queueHeight = combined ? min(300, max(0, (height - 12) * 0.45)) : height
-            let lyricsHeight = combined ? max(0, height - queueHeight - 12) : height
-            VStack(alignment: .trailing, spacing: 12) {
-                if workspace.isLyricsVisible {
-                    ResizableMusicPanel(layout: workspace.layout, panel: .lyrics, availableWidth: width) {
-                        LyricsPanel(model: workspace.lyrics, playback: workspace.playback, compact: lyricsHeight < 265) {
+        if let panel = workspace.layout.value.panel {
+            GeometryReader { geometry in
+                ResizableMusicPanel(layout: workspace.layout, panel: panel, availableWidth: max(0, geometry.size.width - 24)) {
+                    switch panel {
+                    case .lyrics:
+                        LyricsPanel(model: workspace.lyrics, playback: workspace.playback) {
                             workspace.isLyricsVisible = false
                         }
-                    }.frame(maxHeight: lyricsHeight, alignment: .top)
-                }
-                if workspace.isQueueVisible {
-                    ResizableMusicPanel(layout: workspace.layout, panel: .queue, availableWidth: width) {
-                        PlaybackQueuePanel(model: workspace.playback, library: workspace.library.library, compact: queueHeight < 250) {
+                    case .queue:
+                        PlaybackQueuePanel(model: workspace.playback, library: workspace.library.library) {
                             workspace.isQueueVisible = false
                         }
-                    }.frame(maxHeight: queueHeight, alignment: .top)
+                    }
                 }
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
     }
 }

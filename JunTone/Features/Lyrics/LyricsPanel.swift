@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct LyricsPanel: View {
     let model: LyricsModel
     let playback: PlaybackModel
-    var compact = false
     let close: () -> Void
     @State private var isChoosing = false
     @State private var picker: PickerTarget = .folder
@@ -83,16 +82,14 @@ struct LyricsPanel: View {
     }
     private var emptyState: some View {
         VStack(spacing: 12) {
-            if !compact { Image(systemName: "text.alignleft").font(.system(size: 28)).foregroundStyle(.tertiary) }
+            Image(systemName: "text.alignleft").font(.system(size: 28)).foregroundStyle(.tertiary)
             Text(model.request == nil ? "选择歌曲，查看歌词" : model.result.error == nil ? "暂无歌词" : "歌词暂不可用").font(.headline)
             if model.request != nil {
-                if !compact {
-                    Text("自动读取歌曲旁的同名 LRC，也可选择歌词文件或设置歌词文件夹。")
-                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                }
+                Text("自动读取歌曲旁的同名 LRC，也可选择歌词文件或设置歌词文件夹。")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("选择歌词…") { chooseFile() }
             } else { Button("设置歌词文件夹…") { picker = .folder; isChoosing = true } }
-        }.padding(compact ? 6 : 24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var pickerIsFolder: Bool { if case .folder = picker { true } else { false } }
     private func chooseFile() {

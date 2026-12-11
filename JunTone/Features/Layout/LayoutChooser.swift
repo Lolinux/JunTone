@@ -54,10 +54,9 @@ struct LayoutChooser: ViewModifier {
                 }
             }
             Picker("悬浮面板", selection: Binding(get: { model.value.panel }, set: model.setPanel)) {
-                Text("收起").tag(PanelArrangement?.none)
-                Text("歌词").tag(PanelArrangement.lyrics)
-                Text("队列").tag(PanelArrangement.queue)
-                Text("同时显示").tag(PanelArrangement.both)
+                Text("收起").tag(FloatingMusicPanel?.none)
+                Text("歌词").tag(FloatingMusicPanel.lyrics)
+                Text("队列").tag(FloatingMusicPanel.queue)
             }.pickerStyle(.segmented).labelsHidden().accessibilityLabel("悬浮面板")
             Divider()
             if model.templatesUnavailable {

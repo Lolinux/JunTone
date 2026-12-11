@@ -146,31 +146,42 @@ final class WorkspaceLayoutTests: XCTestCase {
 }
 
 extension WorkspaceLayoutTests {
-    func testOldLayoutAndCombinedPanelTransitions() throws {
+    func testLegacyCombinedLayoutRestoresOnlyLyricsAndPreservesBothWidths() throws {
         let prefs = try preferences()
-        let old = #"{"version":1,"sidebarVisible":false,"sidebarWidth":217,"lyricsWidth":411,"queueWidth":350,"panel":"lyrics"}"#
+        let old = #"{"version":1,"sidebarVisible":false,"sidebarWidth":217,"lyricsWidth":411,"queueWidth":350,"panel":"both"}"#
         prefs.defaults.set(Data(old.utf8), forKey: WorkspaceLayoutPreferences.key)
         let model = WorkspaceLayoutModel(preferences: prefs)
         XCTAssertEqual(model.value.panel, .lyrics)
+        XCTAssertFalse(model.value.sidebarVisible)
         XCTAssertEqual(model.value.sidebarWidth, 217)
-        model.setPanel(.both)
+        XCTAssertEqual(model.value.lyricsWidth, 411)
+        XCTAssertEqual(model.value.queueWidth, 350)
+        model.setPanel(.queue)
         let reopened = WorkspaceLayoutModel(preferences: prefs)
-        XCTAssertTrue(reopened.value.shows(.lyrics))
-        XCTAssertTrue(reopened.value.shows(.queue))
-        reopened.hide(.lyrics)
         XCTAssertEqual(reopened.value.panel, .queue)
-        reopened.setPanel(.both)
-        reopened.hide(.queue)
-        XCTAssertEqual(reopened.value.panel, .lyrics)
-        reopened.hide(.lyrics)
-        XCTAssertNil(reopened.value.panel)
         XCTAssertEqual(reopened.value.lyricsWidth, 411)
         XCTAssertEqual(reopened.value.queueWidth, 350)
     }
 
+    func testLegacyCombinedTemplateLoadsAndExportsAsLyricsOnly() throws {
+        let prefs = try preferences()
+        let old = #"{"version":1,"name":"书房","layout":{"version":1,"sidebarVisible":true,"sidebarWidth":220,"lyricsWidth":420,"queueWidth":320,"panel":"both"}}"#
+        prefs.defaults.set(Data("[\(old)]".utf8), forKey: WorkspaceLayoutPreferences.templatesKey)
+        let model = WorkspaceLayoutModel(preferences: prefs)
+        let saved = try XCTUnwrap(model.templates.first)
+        let imported = try LayoutTemplate.decode(Data(old.utf8))
+        XCTAssertEqual(imported, saved)
+        model.apply(saved)
+        XCTAssertEqual(model.value.panel, .lyrics)
+        XCTAssertEqual(model.selectedName, "书房")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: imported.encoded()) as? [String: Any])
+        let layout = try XCTUnwrap(json["layout"] as? [String: Any])
+        XCTAssertEqual(layout["panel"] as? String, "lyrics")
+    }
+
     func testPresetsSwitchWithoutOverwritingSavedSnapshot() throws {
         let prefs = try preferences(), model = WorkspaceLayoutModel(preferences: prefs)
-        model.setPanel(.both)
+        model.setPanel(.queue)
         model.setPanelWidth(431, for: .queue)
         let snapshot = model.value
         try model.saveTemplate(named: "  书房  ")
