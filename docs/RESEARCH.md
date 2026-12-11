@@ -381,3 +381,9 @@ Apple [NavigationSplitView](https://developer.apple.com/documentation/swiftui/na
 本地测量按 [ITU-R BS.1770-5 附件 1](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I%21%21PDF-E.pdf) 实现单声道和立体声的 K 加权、400 ms 分块、100 ms 步进、−70 LUFS 绝对门限和低于初次均值 10 LU 的相对门限。按专辑合并每首已计算的块后重新施加两级门限，跨曲目边界不生成混合块，因此与先拼接音频再分析可能有微小差别。采样峰值取原始 PCM 绝对最大值，未实现过采样真峰值检测。
 
 应用使用系统 Accelerate 的双精度双二阶滤波器和向量运算。对照实验使用临时目录中的 [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/) 0.8.2 所附 FFmpeg 9.0（GPL 构建）的 ebur128 滤镜，仅在本机校验，不链接或随应用分发。
+
+## v0.4 第三批均衡器（2026-12-11）
+
+采用系统 [AVAudioUnitEQ](https://developer.apple.com/documentation/avfaudio/avaudiouniteq) 的十个参数频段，用 [globalGain](https://developer.apple.com/documentation/avfaudio/avaudiouniteq/globalgain) 控制整体增益。单独跳过频段无法表达整体增益也要失效的需求，因此关闭时使用 [AVAudioUnitEffect.bypass](https://developer.apple.com/documentation/avfaudio/avaudiouniteffect/bypass)。不增加第三方依赖。
+
+频响测试在手动渲染模式下逐段输入校准信号，避开切换后的瞬态再测稳定段。真实文件对比使用同一缓冲连续循环，先确认两次未处理输出对齐，再比较预设和旁路。采样点相同的结论仅适用于受测的内部渲染路径，不涵盖设备重采样或系统混音。见[第三批记录](VALIDATION.md#v04-第三批十段均衡器)。
