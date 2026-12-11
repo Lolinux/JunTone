@@ -9,6 +9,9 @@ struct LyricsSettings: Codable, Equatable, Sendable {
     var version = 1
     var folder: LyricsLocation?
     var associations: [String: LyricsLocation] = [:]
+    // An edited copy temporarily takes precedence over the original manual choice.
+    var edits: [String: LyricsLocation]?
+    var exportedFiles: [String: Set<String>]?
 }
 
 protocol LyricsSettingsStoring: Sendable {
@@ -56,10 +59,12 @@ struct LyricsLoadResult: Equatable, Sendable {
     var source: String?
     var folderName: String?
     var hasManual = false
+    var hasEdit = false
     var error: String?
 }
 
 enum LyricsAction: Sendable {
+    case saveEdit(String, LyricExport, URL), restoreOriginal(String)
     case folder(URL?), associate(String, URL), clearAssociation(String), candidate(String, String), refresh
 }
 

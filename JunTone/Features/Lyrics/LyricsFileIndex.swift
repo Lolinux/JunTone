@@ -26,12 +26,12 @@ struct LyricsFileIndex: Sendable {
         guard !failed else { throw LyricsError.unavailable }
         return result
     }
-    func candidates(for request: LyricsRequest) -> [LyricsCandidate] {
+    func candidates(for request: LyricsRequest, excluding skip: (LyricsCandidate) -> Bool = { _ in false }) -> [LyricsCandidate] {
         let artist = request.artist.map(Self.key)
         let title = Self.key(request.title)
         let basename = Self.key(request.track.title)
         let names = Set([title, basename] + (artist.map { ["\($0) - \(title)"] } ?? []))
-        let all = names.flatMap { byName[$0] ?? [] }
+        let all = names.flatMap { byName[$0] ?? [] }.filter { !skip($0) }
         let preferred = all.filter { candidate in
             let url = URL(fileURLWithPath: candidate.relativePath)
             let stem = Self.key(url.deletingPathExtension().lastPathComponent)

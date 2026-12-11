@@ -144,3 +144,31 @@ private actor SuspendedEmbeddedReader: EmbeddedLyricsReading {
         pending?.resume(returning: document); pending = nil
     }
 }
+
+extension EmbeddedLyricsTests {
+    func testRestoreEmbeddedEvenWhenExportedCopyWouldMatchByFilename() async throws {
+        let root = try directory(), central = try directory(), access = MultiFolderAccess()
+        try audio(["LYRICS": "[00:01]original"], in: root)
+        let audioURL = root.appending(path: "song.flac")
+        let bytes = try Data(contentsOf: audioURL)
+        let store = LyricsSettingsStore(url: root.appending(path: "settings"))
+        let service = LocalLyricsService(store: store, access: access)
+        let r = try request(root, access: access)
+        try await service.perform(.folder(central))
+        let export = LyricExport(rows: [EditableLyric(id: 0, milliseconds: 1000, text: "edited")], shift: 200)
+        for folder in [central, root] {
+            try await service.perform(.saveEdit(r.track.id, export, folder.appending(path: "song.lrc")))
+        }
+        let restarted = LocalLyricsService(store: store, access: access)
+        let loaded = try await restarted.load(r)
+        XCTAssertEqual(loaded.document?.lines.first?.time, 1.2)
+        try await restarted.perform(.restoreOriginal(r.track.id))
+        let restored = try await LocalLyricsService(store: store, access: access).load(r)
+        XCTAssertEqual(restored.source, "内嵌歌词")
+        XCTAssertEqual(restored.document?.lines.first?.text, "original")
+        XCTAssertEqual(try Data(contentsOf: audioURL), bytes)
+        for folder in [central, root] {
+            XCTAssertEqual(try Data(contentsOf: folder.appending(path: "song.lrc")), try export.encoded())
+        }
+    }
+}

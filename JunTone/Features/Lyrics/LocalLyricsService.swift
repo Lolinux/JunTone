@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 actor LocalLyricsService: LyricsServing {
     private let store: any LyricsSettingsStoring
@@ -22,6 +23,15 @@ actor LocalLyricsService: LyricsServing {
         guard let request else { return result }
         do {
             try Task.checkCancellation()
+            let id = request.track.id
+            if let edit = settings.edits?[id] {
+                result.hasEdit = true
+                let (document, renewed) = try withLocation(edit, directory: false) { try read($0) }
+                if edit != renewed { var next = settings; next.edits?[id] = renewed; try save(next) }
+                result.document = document
+                result.source = "编辑版歌词"
+                return result
+            }
             if let manual = settings.associations[request.track.id] {
                 let (document, renewed) = try withLocation(manual, directory: false) { try read($0) }
                 if manual != renewed { var next = settings; next.associations[request.track.id] = renewed; try save(next) }
@@ -35,6 +45,7 @@ actor LocalLyricsService: LyricsServing {
                     let parent = audio.deletingLastPathComponent()
                     let matches = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
                         .filter { $0.pathExtension.lowercased() == "lrc" && LyricsFileIndex.key($0.deletingPathExtension().lastPathComponent) == LyricsFileIndex.key(audio.deletingPathExtension().lastPathComponent) }
+                        .filter { !isExport($0, for: id) }
                         .sorted { $0.lastPathComponent < $1.lastPathComponent }
                     guard matches.count <= 1 else { throw LyricsError.ambiguousSidecar }
                     guard let file = matches.first else { return nil }
@@ -48,7 +59,9 @@ actor LocalLyricsService: LyricsServing {
                     if folderIndex == nil || indexRoot != root {
                         folderIndex = try LyricsFileIndex.build(at: root); indexRoot = root
                     }
-                    return folderIndex!.candidates(for: request)
+                    return folderIndex!.candidates(for: request) { candidate in
+                        isExport(root.appending(path: candidate.relativePath), for: id)
+                    }
                 }
                 if folder != renewed { var next = settings; next.folder = renewed; try save(next) }
                 if matches.count == 1 {
@@ -78,11 +91,17 @@ actor LocalLyricsService: LyricsServing {
         try Task.checkCancellation()
         var next = settings
         switch action {
+        case let .saveEdit(id, export, url):
+            try saveEdit(export, for: id, to: url)
+            return
+        case .restoreOriginal(let id):
+            next.edits?[id] = nil
         case .refresh: folderIndex = nil; indexRoot = nil; return
         case .folder(let url):
             next.folder = try url.map { try authorize($0, directory: true) }
         case .associate(let id, let url):
             next.associations[id] = try authorize(url, directory: false)
+            next.edits?[id] = nil
         case .clearAssociation(let id): next.associations[id] = nil
         case .candidate(let id, let path):
             guard let folder = settings.folder else { throw LyricsError.access }
@@ -92,10 +111,51 @@ actor LocalLyricsService: LyricsServing {
                 return LyricsLocation(name: file.lastPathComponent, bookmark: try access.createBookmark(for: file))
             }
             next.folder = renewed; next.associations[id] = location
+            next.edits?[id] = nil
         }
         try Task.checkCancellation()
         try save(next)
         if case .folder = action { folderIndex = nil; indexRoot = nil }
+    }
+
+    // A new sidecar could otherwise immediately win automatic matching after "restore".
+    // Retain identity, not read grants or absolute paths, for older exported copies.
+    private func exportID(_ url: URL) -> String {
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let inode = attributes[.systemFileNumber] as? NSNumber,
+           let created = attributes[.creationDate] as? Date {
+            return "\(inode)-\(created.timeIntervalSinceReferenceDate.bitPattern)"
+        }
+        return Data(SHA256.hash(data: Data(url.standardizedFileURL.path.utf8))).base64EncodedString()
+    }
+
+    private func isExport(_ url: URL, for id: String) -> Bool {
+        guard let files = settings.exportedFiles?[id] else { return false }
+        return files.contains(exportID(url))
+    }
+
+    private func saveEdit(_ export: LyricExport, for id: String, to url: URL) throws {
+        guard url.isFileURL, url.pathExtension.lowercased() == "lrc" else { throw LyricsError.invalidPath }
+        let data = try export.encoded()
+        try Task.checkCancellation()
+        guard access.startAccess(to: url) else { throw LyricsError.access }
+        defer { access.stopAccess(to: url) }
+        // Exclusive creation protects originals, symlinks and files created after the save panel closed.
+        do { try data.write(to: url, options: .withoutOverwriting) }
+        catch CocoaError.fileWriteFileExists { throw LyricEditError.existing }
+        catch { throw LyricEditError.write }
+        do {
+            _ = try read(url)
+            let location = LyricsLocation(name: url.lastPathComponent, bookmark: try access.createBookmark(for: url))
+            var next = settings
+            if next.edits == nil { next.edits = [:] }
+            if next.exportedFiles == nil { next.exportedFiles = [:] }
+            next.edits?[id] = location
+            next.exportedFiles?[id, default: []].insert(exportID(url))
+            try save(next)
+        } catch {
+            throw LyricEditError.association
+        }
     }
 
     private func loadSettings() throws {
