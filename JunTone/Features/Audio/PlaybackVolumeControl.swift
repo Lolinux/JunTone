@@ -3,6 +3,7 @@ import SwiftUI
 struct PlaybackVolumeControl: View {
     let model: PlaybackModel
     let output: AudioOutputModel
+    let openAudioSettings: () -> Void
     @State private var isPresented = false
 
     var body: some View {
@@ -53,6 +54,13 @@ struct PlaybackVolumeControl: View {
                     Text(verbatim: target.name + " · " + SupportedAudioFormat.Info.rateLabel(target.rate))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                Divider()
+                Button("音频设置…", systemImage: "gearshape") {
+                    isPresented = false
+                    openAudioSettings()
+                }
+                .buttonStyle(.borderless)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(16).frame(width: 280)
         }

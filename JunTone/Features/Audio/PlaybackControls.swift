@@ -3,6 +3,7 @@ import SwiftUI
 struct PlaybackControls: View {
     let model: PlaybackModel
     let output: AudioOutputModel
+    let openAudioSettings: () -> Void
     var metadata = TrackMetadata()
     var isQueueVisible = false
     var toggleQueue: (() -> Void)?
@@ -36,7 +37,7 @@ struct PlaybackControls: View {
                         .buttonStyle(.borderless).help(isQueueVisible ? "隐藏播放队列" : "显示播放队列")
                         .accessibilityLabel("播放队列").accessibilityValue(isQueueVisible ? "已展开" : "已收起")
                     }
-                    PlaybackVolumeControl(model: model, output: output)
+                    PlaybackVolumeControl(model: model, output: output, openAudioSettings: openAudioSettings)
                     if let toggleLyrics {
                         Button(action: toggleLyrics) {
                             Image(systemName: "quote.bubble").font(.system(size: 16))

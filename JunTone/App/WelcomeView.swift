@@ -28,6 +28,7 @@ struct WelcomeView: View {
     @State private var rowModel = LibraryRowsModel()
     private var rows: [LibraryTableRow] { rowModel.rows }
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @FocusState private var isSearchFocused: Bool
 
     init(workspace: MusicWorkspace) {
@@ -119,11 +120,21 @@ struct WelcomeView: View {
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
-            PlaybackControls(model: playback, output: workspace.output, metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(), isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() }, isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() }, sessionNotice: workspace.playbackSession.notice, showInfo: workspace.showInfo)
+            PlaybackControls(
+                model: playback, output: workspace.output,
+                openAudioSettings: {
+                    workspace.appearance.page = .audio
+                    openSettings()
+                },
+                metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(),
+                isQueueVisible: workspace.isQueueVisible, toggleQueue: { workspace.isQueueVisible.toggle() },
+                isLyricsVisible: workspace.isLyricsVisible, toggleLyrics: { workspace.isLyricsVisible.toggle() },
+                sessionNotice: workspace.playbackSession.notice, showInfo: workspace.showInfo
+            )
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
-        .modifier(LayoutChooser(model: workspace.layout, appearance: workspace.appearance))
+        .modifier(LayoutChooser(model: workspace.layout))
         .background(MainWindowFrameObserver().frame(width: 0, height: 0))
         .task {
             library.restoreIfNeeded()

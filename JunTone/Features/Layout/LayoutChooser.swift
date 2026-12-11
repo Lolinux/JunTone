@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 struct LayoutChooser: ViewModifier {
     let model: WorkspaceLayoutModel
-    let appearance: AppearanceModel
     @Environment(\.openSettings) private var openSettings
     @State private var presented = false
     @State private var draft: LayoutTemplate?
@@ -60,9 +59,8 @@ struct LayoutChooser: ViewModifier {
                 Text("歌词").tag(FloatingMusicPanel.lyrics)
                 Text("队列").tag(FloatingMusicPanel.queue)
             }.pickerStyle(.segmented).labelsHidden().accessibilityLabel("悬浮面板")
-            Button("外观设置…", systemImage: "paintpalette") {
+            Button("设置…", systemImage: "gearshape") {
                 presented = false
-                appearance.page = .interface
                 openSettings()
             }.buttonStyle(.borderless)
             Divider()
