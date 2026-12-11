@@ -76,6 +76,24 @@ final class PlaybackSessionModelTests: XCTestCase {
         let resumed = await engine.plays; XCTAssertEqual(resumed, 1)
         model.reset(); try await settle(model)
     }
+    func testLyricMarkAfterRestoreDoesNotOpenAudioAndPreviewUsesTargetTime() async throws {
+        let engine = ModelTestEngine(), files = SessionFileSpy()
+        let model = PlaybackModel(engine: engine, files: files)
+        XCTAssertTrue(model.restoreSession(sessionFixture(), in: sessionLibrary()))
+        let id = try XCTUnwrap(model.selectedTrack?.id)
+        model.seek(to: 39.725)
+        let position = await model.lyricPosition(for: id)
+        XCTAssertEqual(position, 39.725)
+        let opens = await files.opens
+        XCTAssertEqual(opens, 0)
+        model.previewLyric(at: 12.125, for: id)
+        try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(model.snapshot.position, 12.125)
+        XCTAssertEqual(model.selectedTrack?.id, id)
+        model.reset()
+        try await settle(model)
+    }
     func testOfflineRestorationRetainsReferencesAndReauthorizationEnablesResume() async throws {
         let files = SessionFileSpy(), engine = ModelTestEngine()
         let model = PlaybackModel(engine: engine, files: files)

@@ -66,7 +66,7 @@ struct LyricsPanel: View {
         }
         .onChange(of: model.documentRevision) { followsPlayback = true }
         .sheet(item: $editor) { context in
-            LyricEditor(context: context, model: model)
+            LyricEditor(context: context, model: model, playback: playback)
         }
         .alert("恢复原版歌词？", isPresented: Binding(
             get: { restoreTarget != nil }, set: { if !$0 { restoreTarget = nil } }
@@ -101,9 +101,10 @@ struct LyricsPanel: View {
             Image(systemName: "text.alignleft").font(.system(size: 28)).foregroundStyle(.tertiary)
             Text(model.request == nil ? "选择歌曲，查看歌词" : model.result.error == nil ? "暂无歌词" : "歌词暂不可用").font(.headline)
             if model.request != nil {
-                Text("自动读取歌曲旁的同名 LRC，也可选择歌词文件或设置歌词文件夹。")
-                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("选择歌词…") { chooseFile() }
+                HStack {
+                    Button("新建歌词", action: newLyrics).buttonStyle(.borderedProminent)
+                    Button("选择文件…") { chooseFile() }
+                }
             } else { Button("设置歌词文件夹…") { picker = .folder; isChoosing = true } }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -112,6 +113,10 @@ struct LyricsPanel: View {
         guard let request = model.request else { return }
         picker = .file(request.track.id); isChoosing = true
     }
+    private func newLyrics() {
+        guard let request = model.request else { return }
+        editor = LyricEditorContext(trackID: request.track.id, title: request.title, source: nil, document: nil)
+    }
     private var options: some View {
         Menu {
             if let request = model.request, let document = model.result.document {
@@ -119,6 +124,9 @@ struct LyricsPanel: View {
                     editor = LyricEditorContext(trackID: request.track.id, title: request.title,
                                                 source: model.result.source, document: document)
                 }
+            }
+            if model.request != nil {
+                Button("新建歌词…", systemImage: "doc.badge.plus", action: newLyrics)
             }
             if model.result.hasEdit, let request = model.request {
                 Button("恢复原版…", systemImage: "arrow.uturn.backward") { restoreTarget = request }

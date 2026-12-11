@@ -819,3 +819,29 @@ extension PlaybackModelTests {
         try await settle(model)
     }
 }
+
+extension PlaybackModelTests {
+    func testPreviewStartsPausedTrackAtLineAndRejectsWrongTrackAndEnd() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        model.togglePlayback()
+        try await settle(model)
+        model.previewLyric(at: 10, for: tracks[1].id)
+        model.previewLyric(at: 120, for: tracks[0].id)
+        XCTAssertFalse(model.isCommandRunning)
+        XCTAssertEqual(model.snapshot.state, .paused)
+        model.previewLyric(at: 12.345, for: tracks[0].id)
+        try await settle(model)
+        XCTAssertEqual(model.snapshot.state, .playing)
+        XCTAssertEqual(model.snapshot.position, 12.345)
+        let queue = model.queue
+        model.previewLyric(at: 20, for: tracks[0].id)
+        try await settle(model)
+        XCTAssertEqual(model.snapshot.position, 20)
+        XCTAssertEqual(model.queue, queue)
+        model.reset()
+        try await settle(model)
+    }
+}

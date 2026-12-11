@@ -143,3 +143,17 @@ extension LyricEditingTests {
         XCTAssertEqual(draft.rows, original)
     }
 }
+
+extension LyricEditingTests {
+    func testInlinePasteAndUndoKeepFirstTimestampAndRejectInvalidClock() throws {
+        let draft = try draft("[00:04]A\n[00:15]B")
+        let original = draft.rows
+        let first = try draft.paste("甲\n乙", after: original[0].id, replacing: true)
+        XCTAssertEqual(draft.rows.map(\.milliseconds), [4000, nil, 15000])
+        XCTAssertEqual(draft.export().timingIssue?.id, draft.rows[1].id)
+        XCTAssertNil(draft.mark(first, at: .nan))
+        XCTAssertEqual(draft.rows.first?.milliseconds, 4000)
+        draft.undo()
+        XCTAssertEqual(draft.rows, original)
+    }
+}

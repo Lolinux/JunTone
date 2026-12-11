@@ -319,6 +319,18 @@ final class PlaybackModel {
         return value.position
     }
 
+    func previewLyric(at seconds: TimeInterval, for trackID: String) {
+        guard selectedTrack?.id == trackID, canSeek, seconds.isFinite,
+              seconds >= 0, seconds < snapshot.duration else { return }
+        if resumePosition != nil {
+            seek(to: seconds)
+            togglePlayback()
+        } else {
+            activityRevision &+= 1
+            command(.preview(seconds))
+        }
+    }
+
     func seek(to seconds: TimeInterval) {
         guard canSeek else { return }
         activityRevision &+= 1
@@ -373,7 +385,7 @@ final class PlaybackModel {
         }
     }
 
-    private enum Command { case pause, resume, seek(TimeInterval) }
+    private enum Command { case pause, resume, seek(TimeInterval), preview(TimeInterval) }
 
     private func command(_ command: Command) {
         let id = session
@@ -389,6 +401,11 @@ final class PlaybackModel {
                 case .pause: result = await engine.pause()
                 case .resume: result = try await engine.play()
                 case .seek(let seconds): result = try await engine.seek(to: seconds)
+                case .preview(let seconds):
+                    let moved = try await engine.seek(to: seconds)
+                    try Task.checkCancellation()
+                    if moved.state == .paused { result = try await engine.play() }
+                    else { result = moved }
                 }
                 guard let self, self.session == id, self.commandID == commandID else { return }
                 self.snapshot = result
