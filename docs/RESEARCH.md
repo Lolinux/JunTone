@@ -373,3 +373,11 @@ Apple [NavigationSplitView](https://developer.apple.com/documentation/swiftui/na
 本机内建输出报告 44.1、48、88.2 和 96 kHz，当前为 48 kHz。192 kHz 音源超过该设备报告的范围。自动匹配涉及设备级设置、其他应用共用设备和格式重建，首批只核对能力并提示转换，未写入硬件采样率。后续如需自动匹配，应在支持目标采样率的外置设备上单独验证切换、失败恢复及播放中断。
 
 两个 FLAC 样本的压缩流位深字段均为 0。Audio File Services 的原始位深属性与文件头均为 24 位。测试中的 FLAC 编码器也可能忽略 16 位提示，测试改用文件内 STREAMINFO 的实际位深交叉核对。
+
+## v0.4 第二批响度测量（2026-12-11）
+
+[ReplayGain 修订规范](https://wiki.hydrogenaudio.org/index.php?title=Revised_ReplayGain_specification)区分曲目和专辑的增益与峰值，参考响度为 −18 LUFS。播放器读取 AVFoundation 能以标准 REPLAYGAIN_TRACK_GAIN、REPLAYGAIN_TRACK_PEAK、REPLAYGAIN_ALBUM_GAIN 和 REPLAYGAIN_ALBUM_PEAK 键提供的元数据。已验证 FLAC Vorbis 注释。未针对所有 MP3 TXXX、M4A 自由格式字段或外部标签变体做兼容性承诺。
+
+本地测量按 [ITU-R BS.1770-5 附件 1](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I%21%21PDF-E.pdf) 实现单声道和立体声的 K 加权、400 ms 分块、100 ms 步进、−70 LUFS 绝对门限和低于初次均值 10 LU 的相对门限。按专辑合并每首已计算的块后重新施加两级门限，跨曲目边界不生成混合块，因此与先拼接音频再分析可能有微小差别。采样峰值取原始 PCM 绝对最大值，未实现过采样真峰值检测。
+
+应用使用系统 Accelerate 的双精度双二阶滤波器和向量运算。对照实验使用临时目录中的 [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/) 0.8.2 所附 FFmpeg 9.0（GPL 构建）的 ebur128 滤镜，仅在本机校验，不链接或随应用分发。
