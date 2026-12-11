@@ -6,9 +6,7 @@ JunTone 是面向 macOS 的本地音乐播放器与可定制音乐工作台。�
 
 ## 当前状态
 
-**开发预览为 0.3.0（构建号 52）。** 布局与模板、专辑墙与歌曲信息、外观与歌词样式、歌词编辑与逐行打轴已在 macOS 27.2.1 通过[集中验收](docs/VALIDATION.md#v03-第五批集中验收)。本轮未发现阻塞项，尚未定版。
-
-**当前自用版为 `0.2.0`（构建号 `46`，Git 标签 `v0.2`）。** 本版加入专辑与艺术家浏览、M3U8 列表迁移与修复、最近播放和整轨 FLAC 的 CUE 分轨。macOS 27.2.1 集中验收通过，macOS 26 实测延期。 [发布说明](docs/RELEASE_NOTES.md) · [功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md)
+**当前自用版为 `0.3.0`（构建号 `52`，Git 标签 `v0.3`）。** 本版加入布局模板、专辑墙、歌曲信息、外观与歌词样式设置，支持新建歌词、逐行打轴和另存 LRC。已在 macOS 27.2.1 通过[集中验收](docs/VALIDATION.md#v03-第五批集中验收)，macOS 26 实测延期。 [发布说明](docs/RELEASE_NOTES.md#juntone-v03-自用版) · [功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md)
 
 应用图标已采用[暂定尖旗 J 形音符设计](Design/AppIcon/README.md)，透明母图与 16–1024 像素 AppIcon 资源已接入 Debug / Release；正常应用与 Finder 显示已核对，刷新应用注册并重开后，用户确认 Dock 已显示新图标。完整浅深色矩阵仍待验证。
 

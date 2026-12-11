@@ -1,6 +1,6 @@
 # JunTone 功能清单
 
-更新于 2026-12-11。**当前自用版为 0.2.0（构建号 46，Git 标签 `v0.2`）。** 曲库浏览、播放列表迁移与修复、最近播放及 CUE 分轨已在 macOS 27.2.1 集中验收。 [发布说明](RELEASE_NOTES.md) · [路线图](ROADMAP.md)
+更新于 2026-12-11。**当前自用版为 0.3.0（构建号 52，Git 标签 `v0.3`）。** F22–F28 已在 macOS 27.2.1 完成集中验收，macOS 26 待实测。 [发布说明](RELEASE_NOTES.md#juntone-v03-自用版) · [路线图](ROADMAP.md)
 
 “已实现”只描述功能存在；“已验证”须有样本、系统与运行记录，不能由源码或编译通过推导。完整验收标准见 [MVP_ACCEPTANCE.md](MVP_ACCEPTANCE.md)。
 
