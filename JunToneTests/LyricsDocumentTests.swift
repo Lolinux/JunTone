@@ -84,3 +84,13 @@ extension LyricsDocumentTests {
         XCTAssertEqual(document.displayLines(hideBlanks: false).count, 2)
     }
 }
+
+extension LyricsDocumentTests {
+    func testSampleFrameBeforeMillisecondBoundaryStillHighlightsTheSoughtLine() throws {
+        let document = try LyricsDocument.parse(Data("[00:17.220]A\n[00:18.725]B\n[00:18.726]C".utf8))
+        let frame = (18.725 * 44100).rounded(.down) / 44100
+        XCTAssertEqual(document.activeIndex(at: frame), 1)
+        XCTAssertEqual(document.activeIndex(at: 18.724), 0)
+        XCTAssertEqual(document.activeIndex(at: 18.726), 2)
+    }
+}

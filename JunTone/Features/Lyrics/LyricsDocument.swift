@@ -30,11 +30,13 @@ struct LyricsDocument: Equatable, Sendable {
     var isTimed: Bool { lines.first?.time != nil }
 
     func activeIndex(at time: TimeInterval) -> Int? {
-        guard isTimed, time.isFinite else { return nil }
+        guard isTimed, time.isFinite, time >= 0 else { return nil }
+        // A seek rounds down to an audio frame. Compare at LRC precision on both sides.
+        let milliseconds = (time * 1000).rounded()
         var lower = 0, upper = lines.count
         while lower < upper {
             let middle = (lower + upper) / 2
-            if lines[middle].time! <= time { lower = middle + 1 } else { upper = middle }
+            if (lines[middle].time! * 1000).rounded() <= milliseconds { lower = middle + 1 } else { upper = middle }
         }
         return lower == 0 ? nil : lower - 1
     }
