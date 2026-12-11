@@ -312,3 +312,21 @@ private final class PlaylistRefreshTable: PlaylistNativeTable {
         super.reloadData(forRowIndexes: rows, columnIndexes: columns)
     }
 }
+
+extension PlaylistTableTests {
+    func testRestyleDoesNotReplacePlaylistSelectionOrStartPlayback() async throws {
+        let (model, list, library) = try await fixture()
+        let view = PlaylistTable(playlist: list, library: library, model: model, currentID: list.items[0].id,
+                                 playbackState: .paused, play: { _ in XCTFail() }, enqueue: { _ in XCTFail() })
+        let (coordinator, table, scroll) = setup(view)
+        table.selectRowIndexes([0, 2], byExtendingSelection: false)
+        let style = InterfaceStyle(size: .large, density: .compact)
+        coordinator.update(view, scroll: scroll, style: style)
+        XCTAssertEqual(table.rowHeight, style.rowHeight)
+        XCTAssertEqual(table.selectedRowIndexes, [0, 2])
+        for column in table.tableColumns.dropFirst() {
+            let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: column, row: 2) as? NSTableCellView)
+            XCTAssertEqual(cell.textField?.font?.pointSize, style.size.points)
+        }
+    }
+}

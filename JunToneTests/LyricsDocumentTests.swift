@@ -52,3 +52,35 @@ final class LyricsDocumentTests: XCTestCase {
         do { _ = try await task.value; XCTFail("Cancelled parse succeeded") } catch is CancellationError {}
     }
 }
+
+extension LyricsDocumentTests {
+    func testHiddenGapsKeepOriginalSeekTargetsAndEndHighlight() throws {
+        let document = try parse("[00:00]A\n[00:01]  \n[00:02]\n[00:04]B\n[00:04]译文\n[00:05]")
+        let visible = document.displayLines(hideBlanks: true)
+        XCTAssertEqual(visible.map(\.id), [0, 3])
+        XCTAssertEqual(visible.map(\.time), [0, 4])
+        XCTAssertEqual(visible.last?.text, "B\n译文")
+        XCTAssertEqual(document.displayLines(hideBlanks: false), document.lines)
+        XCTAssertNil(document.displayID(at: 1.5, hideBlanks: true))
+        XCTAssertEqual(document.displayID(at: 1.5, hideBlanks: false), 1)
+        XCTAssertEqual(document.displayID(at: 4, hideBlanks: true), 3)
+        XCTAssertNil(document.displayID(at: 20, hideBlanks: true))
+        XCTAssertEqual(document.displayID(at: 0.5, hideBlanks: true), 0)
+    }
+
+    func testPlainTextCanRestoreParagraphGapsWithoutInventingTimes() throws {
+        let document = try parse("[ar:test]\r\n\r\nA\r\n\r\n \r\nB\r\n")
+        XCTAssertEqual(document.displayLines(hideBlanks: true).map(\.text), ["A", "B"])
+        let original = document.displayLines(hideBlanks: false)
+        XCTAssertEqual(original.map(\.text), ["A", "", "", "B"])
+        XCTAssertTrue(original.allSatisfy { $0.time == nil })
+        XCTAssertNil(document.displayID(at: 9, hideBlanks: false))
+    }
+
+    func testEmptyTimedLinesOnlyDoNotProducePhantomHighlight() throws {
+        let document = try parse("[00:00]\n[00:01]")
+        XCTAssertTrue(document.displayLines(hideBlanks: true).isEmpty)
+        XCTAssertNil(document.displayID(at: 1, hideBlanks: true))
+        XCTAssertEqual(document.displayLines(hideBlanks: false).count, 2)
+    }
+}

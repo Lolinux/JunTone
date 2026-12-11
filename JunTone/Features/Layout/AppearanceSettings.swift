@@ -5,19 +5,83 @@ struct AppearanceSettings: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Picker("设置", selection: $model.page) {
+                Text("外观").tag(AppearanceModel.Page.interface)
+                Text("歌词").tag(AppearanceModel.Page.lyrics)
+            }
+            .labelsHidden().pickerStyle(.segmented).frame(width: 200).padding(.vertical, 18)
             Form {
-                interfaceSection
+                switch model.page {
+                case .interface: interfaceSection
+                case .lyrics: lyricsSection
+                }
             }.formStyle(.grouped)
             Divider()
             HStack {
                 Button("恢复默认") { model.reset(model.page) }
-                    .disabled(model.value == AppearancePreferences())
+                    .disabled(isDefault)
                 Spacer()
                 Text("更改自动保存").foregroundStyle(.secondary).font(.caption)
             }.padding(16)
         }
-        .frame(width: 480, height: 440)
+        .frame(width: 500, height: model.page == .interface ? 490 : 658)
+        .navigationTitle("设置")
         .preferredColorScheme(model.value.theme.colorScheme)
+    }
+
+    private var isDefault: Bool {
+        switch model.page {
+        case .interface: model.value.theme == .system && model.value.interface == InterfaceStyle()
+        case .lyrics: model.value.lyrics == LyricStyle()
+        }
+    }
+
+    @ViewBuilder private var lyricsSection: some View {
+        let style = model.value.lyrics
+        Section {
+            VStack(spacing: CGFloat(style.spacing)) {
+                LyricLineLabel(text: "上一行歌词", style: style, current: false)
+                LyricLineLabel(text: style.hideBlanks ? "正在播放的这一行" : "", style: style, current: style.hideBlanks)
+                LyricLineLabel(text: style.hideBlanks ? "下一行歌词" : "正在播放的这一行", style: style, current: !style.hideBlanks)
+            }.padding(.horizontal, 8).frame(height: 180)
+        }
+        Section {
+            Picker("字体", selection: $model.value.lyrics.face) {
+                Text("系统字体").tag(LyricStyle.Face.system)
+                Text("宋体").tag(LyricStyle.Face.song)
+                Text("楷体").tag(LyricStyle.Face.kai)
+            }
+            measurement("字号", value: $model.value.lyrics.size, range: LyricStyle.sizes)
+            Picker("字重", selection: $model.value.lyrics.weight) {
+                Text("常规").tag(LyricStyle.Weight.regular)
+                Text("中等").tag(LyricStyle.Weight.medium)
+                Text("粗体").tag(LyricStyle.Weight.bold)
+            }.pickerStyle(.segmented)
+            measurement("行距", value: $model.value.lyrics.spacing, range: LyricStyle.spacings)
+            Picker("对齐", selection: $model.value.lyrics.alignment) {
+                Text("居左").tag(LyricStyle.Placement.leading)
+                Text("居中").tag(LyricStyle.Placement.center)
+                Text("居右").tag(LyricStyle.Placement.trailing)
+            }.pickerStyle(.segmented)
+            Picker("当前行高亮", selection: $model.value.lyrics.highlight) {
+                Text("系统强调色").tag(LyricStyle.Highlight.accent)
+                Text("正文色").tag(LyricStyle.Highlight.primary)
+                Text("暖橙").tag(LyricStyle.Highlight.orange)
+                Text("青绿").tag(LyricStyle.Highlight.teal)
+            }
+            Toggle("隐藏空行", isOn: $model.value.lyrics.hideBlanks)
+        }
+    }
+
+    private func measurement(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        LabeledContent(label) {
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
+                   in: Double(range.lowerBound)...Double(range.upperBound)) { Text(label) }
+                .labelsHidden().frame(width: 172).accessibilityValue("\(value.wrappedValue) 点")
+            Text("\(value.wrappedValue) 点").monospacedDigit().frame(width: 46, alignment: .trailing)
+            Stepper(label, value: value, in: range)
+                .labelsHidden().accessibilityValue("\(value.wrappedValue) 点")
+        }
     }
 
     @ViewBuilder private var interfaceSection: some View {

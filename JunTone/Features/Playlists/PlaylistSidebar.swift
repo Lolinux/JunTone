@@ -38,6 +38,7 @@ struct PlaylistSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .font(workspace.appearance.value.interface.body)
         .safeAreaInset(edge: .bottom) {
             Group {
                 if workspace.playlists.isLoaded {

@@ -4,12 +4,15 @@ import UniformTypeIdentifiers
 struct LyricsPanel: View {
     let model: LyricsModel
     let playback: PlaybackModel
+    let appearance: AppearanceModel
     let close: () -> Void
+    @Environment(\.openSettings) private var openSettings
+    private var style: LyricStyle { appearance.value.lyrics }
     @State private var isChoosing = false
     @State private var picker: PickerTarget = .folder
     @State private var followsPlayback = true
     private enum PickerTarget { case folder, file(String) }
-    private var active: Int? { model.result.document?.activeIndex(at: playback.snapshot.position) }
+    private var active: Int? { model.result.document?.displayID(at: playback.snapshot.position, hideBlanks: style.hideBlanks) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,6 +101,11 @@ struct LyricsPanel: View {
     }
     private var options: some View {
         Menu {
+            Button("歌词样式…", systemImage: "textformat") {
+                appearance.page = .lyrics
+                openSettings()
+            }
+            Divider()
             Button("选择歌词文件…") { chooseFile() }.disabled(model.request == nil)
             if model.result.hasManual, let request = model.request {
                 Button("移除歌词关联") { model.perform(.clearAssociation(request.track.id)) }
@@ -111,32 +119,44 @@ struct LyricsPanel: View {
         } label: { Label("歌词选项", systemImage: "ellipsis").labelStyle(.iconOnly) }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("歌词选项").disabled(model.isLoading)
     }
-    private func lines(_ document: LyricsDocument) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(document.lines) { line in
-                        Button {
-                            if let time = line.time { playback.seek(to: time) }
-                        } label: {
-                            Text(line.text.isEmpty ? " " : line.text)
-                                .font(.system(size: 17, weight: active == line.id ? .semibold : .regular))
-                                .foregroundStyle(active == line.id ? Color.accentColor : Color.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    @ViewBuilder private func lines(_ document: LyricsDocument) -> some View {
+        let visible = document.displayLines(hideBlanks: style.hideBlanks)
+        let current = active
+        if visible.isEmpty {
+            ContentUnavailableView("暂无歌词正文", systemImage: "text.alignleft")
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: CGFloat(style.spacing)) {
+                        ForEach(visible) { line in
+                            let label = LyricLineLabel(text: line.text, style: style, current: current == line.id)
+                            Group {
+                                if let time = line.time, playback.canSeek {
+                                    Button { playback.seek(to: time) } label: { label }
+                                        .buttonStyle(.plain)
+                                        .help("跳转到 \(PlaybackControls.time(time))")
+                                } else {
+                                    label
+                                }
+                            }
+                            .accessibilityLabel(line.text.isEmpty ? "间奏" : line.text)
+                            .accessibilityValue(current == line.id ? "当前歌词" : "")
+                            .id(line.id)
                         }
-                        .buttonStyle(.plain).disabled(line.time == nil || !playback.canSeek)
-                        .accessibilityLabel(line.text.isEmpty ? "间奏" : line.text)
-                        .accessibilityValue(active == line.id ? "当前歌词" : "")
-                        .help(line.time.map { "跳转到 \(PlaybackControls.time($0))" } ?? "无时间轴歌词").id(line.id)
+                    }.padding(24)
+                }
+                .onScrollPhaseChange { _, phase in if phase == .interacting { followsPlayback = false } }
+                .onChange(of: current, initial: true) {
+                    if followsPlayback, let current {
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(current, anchor: .center) }
                     }
-                }.padding(24)
-            }
-            .onScrollPhaseChange { _, phase in if phase == .interacting { followsPlayback = false } }
-            .onChange(of: active, initial: true) {
-                if followsPlayback, let active { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(active, anchor: .center) } }
-            }
-            .onChange(of: followsPlayback) {
-                if followsPlayback, let active { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(active, anchor: .center) } }
+                }
+                .onChange(of: followsPlayback) {
+                    if followsPlayback, let current { proxy.scrollTo(current, anchor: .center) }
+                }
+                .onChange(of: style) {
+                    if followsPlayback, let current { proxy.scrollTo(current, anchor: .center) }
+                }
             }
         }
     }

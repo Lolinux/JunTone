@@ -9,6 +9,24 @@ struct LyricLine: Equatable, Sendable, Identifiable {
 
 struct LyricsDocument: Equatable, Sendable {
     let lines: [LyricLine]
+    // Build both presentations once at parse time. Playback always uses the full timeline.
+    private let compact: [LyricLine]
+    private let expanded: [LyricLine]
+
+    private init(lines: [LyricLine], paragraphs: [LyricLine]? = nil) {
+        self.lines = lines
+        compact = paragraphs == nil ? lines.filter { !$0.text.isEmpty } : lines
+        expanded = paragraphs ?? lines
+    }
+
+    func displayLines(hideBlanks: Bool) -> [LyricLine] { hideBlanks ? compact : expanded }
+
+    func displayID(at time: TimeInterval, hideBlanks: Bool) -> Int? {
+        guard let index = activeIndex(at: time) else { return nil }
+        let line = lines[index]
+        return hideBlanks && line.text.isEmpty ? nil : line.id
+    }
+
     var isTimed: Bool { lines.first?.time != nil }
 
     func activeIndex(at time: TimeInterval) -> Int? {
@@ -35,8 +53,9 @@ struct LyricsDocument: Equatable, Sendable {
         for match in offsetTag.matches(in: clean, range: NSRange(location: 0, length: whole.length)) {
             offset = (Double(whole.substring(with: match.range(at: 1))) ?? 0) / 1000
         }
-        var timed: [(Double, String, Int)] = [], plain: [String] = []
-        for raw in clean.components(separatedBy: .newlines) {
+        var timed: [(Double, String, Int)] = [], plain: [LyricLine] = [], paragraphs: [LyricLine] = []
+        var gap = 0
+        for raw in clean.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines) {
             try Task.checkCancellation()
             let row = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let s = row as NSString
@@ -53,14 +72,20 @@ struct LyricsDocument: Equatable, Sendable {
             if !times.isEmpty {
                 for time in times { timed.append((max(0, time - offset), remainder.trimmingCharacters(in: .whitespaces), timed.count)) }
                 guard timed.count <= 20_000 else { throw LyricsError.tooLarge }
-            } else if !remainder.isEmpty, !remainder.hasPrefix("[") {
-                plain.append(remainder)
-                guard plain.count <= 20_000 else { throw LyricsError.tooLarge }
+            } else if remainder.isEmpty {
+                if !plain.isEmpty { gap += 1 }
+            } else if !remainder.hasPrefix("[") {
+                guard paragraphs.count + gap < 20_000 else { throw LyricsError.tooLarge }
+                for _ in 0..<gap { paragraphs.append(LyricLine(id: paragraphs.count, time: nil, text: "")) }
+                gap = 0
+                let line = LyricLine(id: paragraphs.count, time: nil, text: remainder)
+                paragraphs.append(line)
+                plain.append(line)
             }
         }
         if timed.isEmpty {
             guard !plain.isEmpty else { throw LyricsError.empty }
-            return Self(lines: plain.enumerated().map { LyricLine(id: $0.offset, time: nil, text: $0.element) })
+            return Self(lines: plain, paragraphs: paragraphs)
         }
         timed.sort { $0.0 == $1.0 ? $0.2 < $1.2 : $0.0 < $1.0 }
         var lines: [LyricLine] = []

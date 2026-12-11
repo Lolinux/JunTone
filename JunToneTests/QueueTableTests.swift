@@ -277,3 +277,22 @@ private final class QueueUpdateTable: NSTableView {
         removals.append(indexes); super.removeRows(at: indexes, withAnimation: animation)
     }
 }
+
+extension QueueTableTests {
+    func testStyleChangeKeepsQueueIdentityAndSelection() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(tracks[1], in: tracks, bookmark: Data())
+        try await settle(model)
+        let id = model.queueID
+        let (coordinator, table, scroll) = setup(model)
+        table.selectRowIndexes([0, 3], byExtendingSelection: false)
+        let style = InterfaceStyle(size: .large, density: .spacious)
+        coordinator.update(model: model, library: MusicLibrarySnapshot(), scroll: scroll, style: style)
+        XCTAssertEqual(table.rowHeight, style.queueHeight)
+        XCTAssertEqual(table.selectedRowIndexes, [0, 3])
+        XCTAssertEqual(model.selectedTrack, tracks[1])
+        XCTAssertEqual(model.queueID, id)
+        XCTAssertEqual(model.queue.tracks, tracks)
+        model.reset(); try await settle(model)
+    }
+}

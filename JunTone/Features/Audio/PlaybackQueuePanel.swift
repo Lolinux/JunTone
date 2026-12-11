@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PlaybackQueuePanel: View {
+    @Environment(\.interfaceStyle) private var style
     let model: PlaybackModel
     let library: MusicLibrarySnapshot
     let showInfo: (SongInformation) -> Void
@@ -8,7 +9,7 @@ struct PlaybackQueuePanel: View {
 
     var body: some View {
         let tracks = model.queue.tracks
-        let maximumHeight = min(480, max(260, 88 + CGFloat(tracks.count) * 50 + (model.mode == .shuffle ? 36 : 0)))
+        let maximumHeight = min(480, max(260, 88 + CGFloat(tracks.count) * style.queueHeight + (model.mode == .shuffle ? 36 : 0)))
         VStack(spacing: 0) {
             HStack {
                 Text("播放队列").font(.headline)
