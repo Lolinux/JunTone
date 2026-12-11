@@ -11,6 +11,8 @@ struct LyricsPanel: View {
     @State private var isChoosing = false
     @State private var picker: PickerTarget = .folder
     @State private var followsPlayback = true
+    @State private var editor: LyricEditorContext?
+    @State private var restoreTarget: LyricsRequest?
     private enum PickerTarget { case folder, file(String) }
     private var active: Int? { model.result.document?.displayID(at: playback.snapshot.position, hideBlanks: style.hideBlanks) }
 
@@ -63,6 +65,17 @@ struct LyricsPanel: View {
             }
         }
         .onChange(of: model.documentRevision) { followsPlayback = true }
+        .sheet(item: $editor) { context in
+            LyricEditor(context: context, model: model)
+        }
+        .alert("恢复原版歌词？", isPresented: Binding(
+            get: { restoreTarget != nil }, set: { if !$0 { restoreTarget = nil } }
+        ), presenting: restoreTarget) { target in
+            Button("取消", role: .cancel) {}
+            Button("恢复原版") { model.perform(.restoreOriginal(target.track.id)) }
+        } message: { target in
+            Text("《\(target.title)》将重新使用编辑前的歌词。已另存的 LRC 文件会保留。")
+        }
     }
 
     private var candidates: some View {
@@ -101,13 +114,22 @@ struct LyricsPanel: View {
     }
     private var options: some View {
         Menu {
+            if let request = model.request, let document = model.result.document {
+                Button("编辑歌词…", systemImage: "square.and.pencil") {
+                    editor = LyricEditorContext(trackID: request.track.id, title: request.title,
+                                                source: model.result.source, document: document)
+                }
+            }
+            if model.result.hasEdit, let request = model.request {
+                Button("恢复原版…", systemImage: "arrow.uturn.backward") { restoreTarget = request }
+            }
             Button("歌词样式…", systemImage: "textformat") {
                 appearance.page = .lyrics
                 openSettings()
             }
             Divider()
             Button("选择歌词文件…") { chooseFile() }.disabled(model.request == nil)
-            if model.result.hasManual, let request = model.request {
+            if !model.result.hasEdit, model.result.hasManual, let request = model.request {
                 Button("移除歌词关联") { model.perform(.clearAssociation(request.track.id)) }
             }
             Divider()

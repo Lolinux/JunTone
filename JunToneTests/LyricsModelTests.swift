@@ -31,6 +31,27 @@ final class LyricsModelTests: XCTestCase {
         try await wait { !model.isLoading }
         XCTAssertNil(model.result.document)
     }
+    func testSaveAfterTrackChangeTargetsOriginalSongAndOnlyReloadsMatchingSong() async throws {
+        let service = PendingLyricsService(), model = LyricsModel(service: service)
+        let old = request("old"), current = request("current")
+        let export = LyricDraft(document: try .parse(Data("draft".utf8))).export()
+        let destination = URL(fileURLWithPath: "/unused.lrc")
+        model.configure(current)
+        try await wait { await service.has("current") }
+        try await service.finish("current")
+        try await wait { !model.isLoading }
+        try await model.saveEdit(export, for: old.track.id, to: destination)
+        let saved = await service.saved
+        XCTAssertEqual(saved, old.track.id)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.result.document?.displayLines(hideBlanks: false).first?.text, "current")
+        try await model.saveEdit(export, for: current.track.id, to: destination)
+        try await wait { await service.has("current") }
+        try await service.finish("current")
+        try await wait { !model.isLoading }
+        let calls = await service.calls
+        XCTAssertEqual(calls, 2)
+    }
     func testRealPlaybackClockPauseSeekAndStopLocateSameTimeline() async throws {
         let playback = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
         let document = try LyricsDocument.parse(Data("[00:00]start\n[00:10]middle\n[00:30]later".utf8))
@@ -64,5 +85,8 @@ private actor PendingLyricsService: LyricsServing {
         let result = LyricsLoadResult(document: try .parse(Data("[00:01]\(id)".utf8)))
         pending.removeValue(forKey: id)?.resume(returning: result)
     }
-    func perform(_ action: LyricsAction) async throws {}
+    private(set) var saved: String?
+    func perform(_ action: LyricsAction) async throws {
+        if case .saveEdit(let id, _, _) = action { saved = id }
+    }
 }

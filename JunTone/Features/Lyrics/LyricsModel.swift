@@ -23,6 +23,11 @@ final class LyricsModel {
         run(nil)
     }
     func perform(_ action: LyricsAction) { run(action) }
+    func saveEdit(_ export: LyricExport, for trackID: String, to url: URL) async throws {
+        // A natural track change may cancel a lookup, but must not cancel or redirect a save.
+        try await service.perform(.saveEdit(trackID, export, url))
+        if request?.track.id == trackID { run(nil) }
+    }
     func reportImportError() { result.error = "无法打开所选位置，请重试。" }
     private func run(_ action: LyricsAction?) {
         operation?.cancel()
