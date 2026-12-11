@@ -55,6 +55,9 @@ final class MusicWorkspace {
         }, tracksExcluded: { [weak playback] ids in
             playback?.excludeTracks(ids)
         })
+        playback.replayGain = ReplayGainModel(engine: engine) { [weak library] in
+            library?.library ?? MusicLibrarySnapshot()
+        }
         self.index = index; self.metadata = metadata
         self.playback = playback; self.library = library
         self.systemPlayback = SystemPlayback(model: playback, library: library)

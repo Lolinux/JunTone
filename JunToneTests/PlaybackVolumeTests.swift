@@ -206,7 +206,7 @@ private actor VolumeTestEngine: AudioEngine {
         self.blockVolume = blockVolume
     }
 
-    func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
+    func load(_ file: ScopedAudioFile, gain: ReplayGainAdjustment? = nil) async throws -> PlaybackSnapshot {
         if blockLoad {
             blockLoad = false
             await withCheckedContinuation { loadGate = $0; loadWaiter?.resume(); loadWaiter = nil }

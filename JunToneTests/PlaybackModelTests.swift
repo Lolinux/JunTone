@@ -732,7 +732,7 @@ actor ModelTestEngine: AudioEngine {
     private(set) var stops = 0
     init(delayLoad: Bool = false) { self.delayLoad = delayLoad }
 
-    func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
+    func load(_ file: ScopedAudioFile, gain: ReplayGainAdjustment? = nil) async throws -> PlaybackSnapshot {
         if delayLoad {
             delayLoad = false
             await withCheckedContinuation { continuation in

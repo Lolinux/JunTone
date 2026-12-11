@@ -146,6 +146,7 @@ struct WelcomeView: View {
         .onChange(of: library.isWorking) { workspace.restorePlaybackIfReady() }
         .onChange(of: library.revision) {
             configureLibrary()
+            if let gain = playback.replayGain, gain.mode != .off { gain.refresh() }
             if let selectedSource, !library.folders.contains(where: { $0.id == selectedSource }) { self.selectedSource = nil }
         }
         .onChange(of: workspace.playlists.createdID) {

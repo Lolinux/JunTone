@@ -23,14 +23,17 @@ struct AppearanceSettings: View {
             Divider()
             HStack {
                 Button("恢复默认") {
-                    if model.page == .audio { output.select(nil) } else { model.reset(model.page) }
+                    if model.page == .audio {
+                        playback.replayGain?.select(.off)
+                        if output.uid != nil { output.select(nil) }
+                    } else { model.reset(model.page) }
                 }
                     .disabled(isDefault)
                 Spacer()
                 Text("更改自动保存").foregroundStyle(.secondary).font(.caption)
             }.padding(16)
         }
-        .frame(width: 500, height: model.page == .lyrics ? 658 : 490)
+        .frame(width: 500, height: model.page == .interface ? 490 : 658)
         .navigationTitle("设置")
         .preferredColorScheme(model.value.theme.colorScheme)
     }
@@ -39,7 +42,7 @@ struct AppearanceSettings: View {
         switch model.page {
         case .interface: model.value.theme == .system && model.value.interface == InterfaceStyle()
         case .lyrics: model.value.lyrics == LyricStyle()
-        case .audio: output.uid == nil || output.isChanging
+        case .audio: output.isChanging || (output.uid == nil && (playback.replayGain?.mode ?? .off) == .off)
         }
     }
 

@@ -30,6 +30,7 @@ final class PlaybackModel {
         [.playing, .paused, .ended].contains(snapshot.state)
     }
 
+    @ObservationIgnored var replayGain: ReplayGainModel?
     @ObservationIgnored var sessionChanged: (@MainActor () -> Void)?
     @ObservationIgnored var didStartTrack: (@MainActor (LibraryTrack) -> Void)?
     @ObservationIgnored private(set) var activityRevision: UInt64 = 0
@@ -258,7 +259,9 @@ final class PlaybackModel {
                 _ = await engine.unload()
                 let file = try await files.open(track, bookmark: bookmark)
                 try Task.checkCancellation()
-                let loaded = try await engine.load(file)
+                let gain = await self?.replayGain?.initial(track, file: file)
+                try Task.checkCancellation()
+                let loaded = try await engine.load(file, gain: gain?.adjustment)
                 if let startingAt { _ = try await engine.seek(to: min(startingAt, loaded.duration)) }
                 try Task.checkCancellation()
                 guard let self, self.session == id else { return }
@@ -267,6 +270,7 @@ final class PlaybackModel {
                 let result = try await engine.play()
                 guard self.session == id else { return }
                 self.snapshot = result
+                self.replayGain?.activate(track, file: file, initial: gain)
                 if result.state == .playing { self.didStartTrack?(track) }
                 self.resumePosition = nil; self.restoredQueuePending = false
                 self.isLoading = false
@@ -347,6 +351,7 @@ final class PlaybackModel {
     func reset() { stop(clearSelection: true) }
 
     private func invalidate() {
+        replayGain?.clear()
         activityRevision &+= 1
         operation?.cancel()
         ticker?.cancel()
@@ -449,7 +454,7 @@ final class PlaybackModel {
                         }
                         return
                     }
-                    if result.state == .failed { return }
+                    if result.state == .failed { self.replayGain?.clear(); return }
                 }
                 do { try await Task.sleep(for: .milliseconds(200)) }
                 catch { return }

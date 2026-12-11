@@ -39,6 +39,7 @@ struct OutputSettings: View {
                 LabeledContent("输出采样率", value: SupportedAudioFormat.Info.rateLabel(snapshot.outputRate ?? selected.rate))
             }
         }
+        if let gain = playback.replayGain { ReplayGainSettings(model: gain) }
         Section {
             if let info = snapshot.sourceInfo {
                 LabeledContent("格式", value: info.codecName)
@@ -57,6 +58,52 @@ struct OutputSettings: View {
                 Text(target.supports(info.sampleRate) == false
                      ? "设备未列出该音源采样率，播放时会转换采样率。"
                      : "音源与输出采样率不同，播放时会转换采样率。")
+            }
+        }
+    }
+}
+
+private struct ReplayGainSettings: View {
+    let model: ReplayGainModel
+
+    var body: some View {
+        Section {
+            Picker("音量平衡", selection: Binding(get: { model.mode }, set: model.select)) {
+                ForEach(ReplayGainMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            if model.mode != .off {
+                switch model.status {
+                case .idle:
+                    Text("播放后显示当前增益。").foregroundStyle(.secondary)
+                case .measuring(let fraction):
+                    VStack(alignment: .leading, spacing: 6) {
+                        LabeledContent("正在分析响度", value: fraction.formatted(.percent.precision(.fractionLength(0))))
+                        ProgressView(value: fraction).progressViewStyle(.linear)
+                    }
+                case .applied(let result):
+                    let db = String(format: "%+.2f dB", result.adjustment.decibels)
+                    LabeledContent(result.fallback ? "单曲增益" : "当前增益", value: db)
+                    Text([result.source.rawValue, result.fallback ? "无专辑信息，按单曲处理" : nil,
+                          result.adjustment.limited ? "已限制增益" : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                case .unavailable, .incompleteAlbum:
+                    HStack {
+                        Text(model.status == .incompleteAlbum ? "无法分析整张专辑，保留原音量。" : "无法确定响度，保留原音量。")
+                        Spacer()
+                        Button("重试") { model.refresh() }
+                    }
+                }
+            }
+        } header: {
+            Text("ReplayGain")
+        } footer: {
+            switch model.mode {
+            case .off: Text("保留歌曲原有音量。")
+            case .track: Text("平衡不同歌曲的响度，自动保护峰值。缺少标签时在后台分析。")
+            case .album: Text("整张专辑使用相同增益，保留曲目间的强弱变化。自动保护峰值。")
             }
         }
     }

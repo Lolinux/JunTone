@@ -20,7 +20,7 @@ struct PlaybackSnapshot: Equatable, Sendable {
 }
 
 protocol AudioEngine: Sendable {
-    func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot
+    func load(_ file: ScopedAudioFile, gain: ReplayGainAdjustment?) async throws -> PlaybackSnapshot
     func play() async throws -> PlaybackSnapshot
     func pause() async -> PlaybackSnapshot
     func stop() async -> PlaybackSnapshot
@@ -43,6 +43,14 @@ actor NativeAudioEngine: AudioEngine {
     private var interrupted = false
     private var needsRebuild = false
     private var reader: PCMFileReader?
+    private weak var activeFile: ScopedAudioFile?
+    private(set) var gainProcessor = ReplayGainProcessor()
+
+    func applyReplayGain(_ gain: ReplayGainAdjustment?, for file: ScopedAudioFile) {
+        guard !Task.isCancelled, activeFile === file else { return }
+        gainProcessor.target = gain?.multiplier ?? 1
+    }
+
     private var generation = UUID()
     private var state: PlaybackState = .idle
     private var duration: TimeInterval = 0
@@ -138,12 +146,14 @@ actor NativeAudioEngine: AudioEngine {
         if needsRebuild { try rebuild(reader) }
     }
 
-    func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
+    func load(_ file: ScopedAudioFile, gain: ReplayGainAdjustment? = nil) async throws -> PlaybackSnapshot {
         try Task.checkCancellation()
         clear()
         do {
             let reader = try PCMFileReader(file)
             self.reader = reader
+            activeFile = file
+            gainProcessor.reset(to: gain?.multiplier ?? 1)
             duration = reader.duration
             try connect(reader)
             state = .stopped
@@ -277,6 +287,7 @@ actor NativeAudioEngine: AudioEngine {
     private func fillBuffers() throws {
         guard let reader else { throw PlaybackError.cannotPlay }
         while queuedBufferCount < Self.maximumQueuedBuffers, let buffer = try reader.readNext() {
+            gainProcessor.process(buffer)
             let final = reader.position == reader.length
             let id = generation
             queuedBufferCount += 1
@@ -330,6 +341,8 @@ actor NativeAudioEngine: AudioEngine {
         invalidateSchedule()
         graph.stop()
         graph.disconnectNodeOutput(player)
+        activeFile = nil
+        gainProcessor.reset(to: 1)
         reader?.close()
         reader = nil
         outputID = nil
