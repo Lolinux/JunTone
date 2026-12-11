@@ -6,8 +6,8 @@ enum ReplayGainMode: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .off: "关闭"
-        case .track: "单曲"
-        case .album: "专辑"
+        case .track: "按歌曲"
+        case .album: "按专辑"
         }
     }
 }
