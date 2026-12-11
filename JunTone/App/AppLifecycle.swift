@@ -8,6 +8,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
         guard let workspace else { return .terminateNow }
         guard !waiting else { return .terminateLater }
         waiting = true
+        workspace.systemPlayback.close()
         Task {
             await workspace.playbackSession.flush()
             await workspace.history.flush()

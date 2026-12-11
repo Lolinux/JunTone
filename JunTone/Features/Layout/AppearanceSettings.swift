@@ -2,29 +2,35 @@ import SwiftUI
 
 struct AppearanceSettings: View {
     @Bindable var model: AppearanceModel
+    let output: AudioOutputModel
+    let playback: PlaybackModel
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("设置", selection: $model.page) {
                 Text("外观").tag(AppearanceModel.Page.interface)
                 Text("歌词").tag(AppearanceModel.Page.lyrics)
+                Text("音频").tag(AppearanceModel.Page.audio)
             }
-            .labelsHidden().pickerStyle(.segmented).frame(width: 200).padding(.vertical, 18)
+            .labelsHidden().pickerStyle(.segmented).frame(width: 270).padding(.vertical, 18)
             Form {
                 switch model.page {
                 case .interface: interfaceSection
                 case .lyrics: lyricsSection
+                case .audio: OutputSettings(output: output, playback: playback)
                 }
             }.formStyle(.grouped)
             Divider()
             HStack {
-                Button("恢复默认") { model.reset(model.page) }
+                Button("恢复默认") {
+                    if model.page == .audio { output.select(nil) } else { model.reset(model.page) }
+                }
                     .disabled(isDefault)
                 Spacer()
                 Text("更改自动保存").foregroundStyle(.secondary).font(.caption)
             }.padding(16)
         }
-        .frame(width: 500, height: model.page == .interface ? 490 : 658)
+        .frame(width: 500, height: model.page == .lyrics ? 658 : 490)
         .navigationTitle("设置")
         .preferredColorScheme(model.value.theme.colorScheme)
     }
@@ -33,6 +39,7 @@ struct AppearanceSettings: View {
         switch model.page {
         case .interface: model.value.theme == .system && model.value.interface == InterfaceStyle()
         case .lyrics: model.value.lyrics == LyricStyle()
+        case .audio: output.uid == nil || output.isChanging
         }
     }
 

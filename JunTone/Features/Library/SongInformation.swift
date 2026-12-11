@@ -3,6 +3,7 @@ import SwiftUI
 /// A snapshot of the inspected row, independent of selection, playback and file access.
 struct SongInformation: Identifiable {
     let id: String
+    let track: LibraryTrack
     let title: String
     let artist: String
     let album: String
@@ -13,6 +14,7 @@ struct SongInformation: Identifiable {
     let fileName: String?
 
     init(track: LibraryTrack, metadata: TrackMetadata, unlinked: Bool = false) {
+        self.track = track
         id = track.id
         title = metadata.displayTitle(for: track)
         artist = metadata.displayArtist
@@ -38,6 +40,9 @@ struct SongInformation: Identifiable {
 
 struct SongInformationPanel: View {
     let info: SongInformation
+    let bookmarks: [String: Data]
+    @State private var source: SupportedAudioFormat.Info?
+    @State private var unavailable = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -61,6 +66,20 @@ struct SongInformationPanel: View {
         }
         .padding(24).frame(width: 536)
         .accessibilityIdentifier("song-information")
+        .task(id: info.id) {
+            source = nil
+            unavailable = false
+            guard info.fileName != nil, let id = info.track.sourceID, let bookmark = bookmarks[id] else {
+                unavailable = true
+                return
+            }
+            do {
+                let result = try await PlaybackFileAccess().inspect(info.track, bookmark: bookmark)
+                try Task.checkCancellation()
+                source = result
+            } catch is CancellationError { return }
+            catch { unavailable = true }
+        }
     }
 
     private var details: some View {
@@ -74,6 +93,11 @@ struct SongInformationPanel: View {
                 field("碟号", info.disc)
                 field("曲序", info.number)
                 if let name = info.fileName { field("文件名", name) }
+                if let source {
+                    field("音频格式", source.codecName)
+                    field("音源规格", [source.sampleRateText, source.depthText, source.channelText].compactMap { $0 }.joined(separator: " · "))
+                    if let rate = source.bitRateText { field("平均码率", rate) }
+                } else if unavailable { field("音源规格", "暂时无法读取") }
             }
         }
         .textSelection(.enabled)

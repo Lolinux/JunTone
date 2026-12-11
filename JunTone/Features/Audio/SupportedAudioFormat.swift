@@ -14,9 +14,39 @@ enum SupportedAudioFormat: String, CaseIterable, Sendable {
         let sampleRate: Double
         let channels: UInt32
         let bits: UInt32
+        var bitRate: UInt32?
+
+        var codecName: String {
+            switch format {
+            case .flac: "FLAC"
+            case .wav: "WAV · PCM"
+            case .mp3: "MP3"
+            case .m4a: codec == kAudioFormatAppleLossless ? "M4A · ALAC" : "M4A · AAC"
+            }
+        }
+
+        static func rateLabel(_ rate: Double) -> String {
+            guard rate.isFinite, rate > 0 else { return "—" }
+            let value = (rate / 1000).formatted(.number.locale(Locale(identifier: "en_US_POSIX")).precision(.fractionLength(0...3)))
+            return value + " kHz"
+        }
+
+        var sampleRateText: String { Self.rateLabel(sampleRate) }
+        var depthText: String? { bits > 0 ? "\(bits) 位" : nil }
+        var bitRateText: String? {
+            guard let bitRate, bitRate > 0 else { return nil }
+            return "\(Int((Double(bitRate) / 1000).rounded())) kbps"
+        }
+        var channelText: String {
+            switch channels {
+            case 1: "单声道"
+            case 2: "立体声"
+            default: "\(channels) 声道"
+            }
+        }
     }
 
-    static func inspect(_ url: URL) throws -> Info {
+    static func inspect(_ url: URL, includeTechnicalDetails: Bool = false) throws -> Info {
         try Task.checkCancellation()
         guard let expected = candidate(url) else { throw PlaybackError.cannotDecode }
         var opened: AudioFileID?
@@ -33,8 +63,31 @@ enum SupportedAudioFormat: String, CaseIterable, Sendable {
             throw PlaybackError.cannotDecode
         }
         try Task.checkCancellation()
+        var bitRate: UInt32?
+        if includeTechnicalDetails {
+            var rate: UInt32 = 0
+            if (try? property(file, kAudioFilePropertyBitRate, &rate)) != nil, rate > 0 {
+                bitRate = rate
+            } else {
+                var bytes: UInt64 = 0
+                var duration: Double = 0
+                if (try? property(file, kAudioFilePropertyAudioDataByteCount, &bytes)) != nil,
+                   (try? property(file, kAudioFilePropertyEstimatedDuration, &duration)) != nil, duration > 0 {
+                    bitRate = UInt32(exactly: (Double(bytes) * 8 / duration).rounded())
+                }
+            }
+        }
+        var bits = stream.mBitsPerChannel
+        if includeTechnicalDetails, bits == 0, [kAudioFormatFLAC, kAudioFormatAppleLossless].contains(stream.mFormatID) {
+            // Compressed streams can report zero bits per channel. Never use the
+            // Float32 processing format as the source recording's bit depth.
+            var depth: Int32 = 0
+            if (try? property(file, kAudioFilePropertySourceBitDepth, &depth)) != nil, (1...64).contains(depth) {
+                bits = UInt32(depth)
+            }
+        }
         return Info(format: expected, codec: stream.mFormatID, sampleRate: stream.mSampleRate,
-                    channels: stream.mChannelsPerFrame, bits: stream.mBitsPerChannel)
+                    channels: stream.mChannelsPerFrame, bits: bits, bitRate: bitRate)
     }
 
     private func accepts(container: AudioFileTypeID, codec: AudioFormatID) -> Bool {

@@ -28,6 +28,13 @@ actor PlaybackFileAccess: PlaybackFileProviding {
         self.access = access
     }
 
+    func inspect(_ track: LibraryTrack, bookmark: Data) async throws -> SupportedAudioFormat.Info {
+        let lease = try await open(track, bookmark: bookmark)
+        return try withExtendedLifetime(lease) {
+            try SupportedAudioFormat.inspect(lease.url, includeTechnicalDetails: true)
+        }
+    }
+
     func open(_ track: LibraryTrack, bookmark: Data) async throws -> ScopedAudioFile {
         try Task.checkCancellation()
         if let cue = track.cue {
@@ -67,7 +74,7 @@ actor PlaybackFileAccess: PlaybackFileProviding {
 }
 
 enum PlaybackError: LocalizedError, Equatable {
-    case accessDenied, sourceUnavailable, fileUnavailable, cannotDecode, cannotPlay, invalidSeek
+    case accessDenied, sourceUnavailable, fileUnavailable, cannotDecode, cannotPlay, invalidSeek, outputUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -76,6 +83,7 @@ enum PlaybackError: LocalizedError, Equatable {
         case .fileUnavailable: "歌曲文件不存在或无法读取，请重新扫描音乐目录。"
         case .cannotDecode: "无法读取这首歌曲，文件可能已损坏或编码不受支持。"
         case .cannotPlay: "无法开始播放，请检查音频输出设备后重试。"
+        case .outputUnavailable: "音频输出不可用，请在音量菜单中选择其他设备。"
         case .invalidSeek: "无法跳转到指定位置，请重试。"
         }
     }

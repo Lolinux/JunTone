@@ -10,6 +10,8 @@ final class MusicWorkspace {
     let metadata: TrackMetadataService
     let library: MusicLibraryModel
     let playback: PlaybackModel
+    let output: AudioOutputModel
+    let systemPlayback: SystemPlayback
     let playbackSession: PlaybackSessionController
     let playlists: PlaylistModel
     let history: PlaybackHistoryModel
@@ -45,7 +47,9 @@ final class MusicWorkspace {
     init() {
         let index = SQLiteLibraryIndex()
         let metadata = TrackMetadataService()
-        let playback = PlaybackModel(preferences: PlaybackModePreferences(), volumePreferences: PlaybackVolumePreferences())
+        let engine = NativeAudioEngine(managedOutput: true)
+        self.output = AudioOutputModel(engine: engine)
+        let playback = PlaybackModel(engine: engine, preferences: PlaybackModePreferences(), volumePreferences: PlaybackVolumePreferences())
         let library = MusicLibraryModel(service: MusicLibraryService(index: index, metadata: metadata), sourcesChanged: { [weak playback] bookmarks in
             playback?.reconcileSources(bookmarks)
         }, tracksExcluded: { [weak playback] ids in
@@ -53,6 +57,7 @@ final class MusicWorkspace {
         })
         self.index = index; self.metadata = metadata
         self.playback = playback; self.library = library
+        self.systemPlayback = SystemPlayback(model: playback, library: library)
         self.playbackSession = PlaybackSessionController(model: playback)
         self.playlists = PlaylistModel(store: index)
         let history = PlaybackHistoryModel(store: index)

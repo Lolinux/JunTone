@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlaybackVolumeControl: View {
     let model: PlaybackModel
+    let output: AudioOutputModel
     @State private var isPresented = false
 
     var body: some View {
@@ -46,8 +47,14 @@ struct PlaybackVolumeControl: View {
                             }
                         }
                 }
+                Divider()
+                OutputPicker(output: output)
+                if let target = output.selected {
+                    Text(verbatim: target.name + " · " + SupportedAudioFormat.Info.rateLabel(target.rate))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
-            .padding(16).frame(width: 220)
+            .padding(16).frame(width: 280)
         }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlaybackControls: View {
     let model: PlaybackModel
+    let output: AudioOutputModel
     var metadata = TrackMetadata()
     var isQueueVisible = false
     var toggleQueue: (() -> Void)?
@@ -35,7 +36,7 @@ struct PlaybackControls: View {
                         .buttonStyle(.borderless).help(isQueueVisible ? "隐藏播放队列" : "显示播放队列")
                         .accessibilityLabel("播放队列").accessibilityValue(isQueueVisible ? "已展开" : "已收起")
                     }
-                    PlaybackVolumeControl(model: model)
+                    PlaybackVolumeControl(model: model, output: output)
                     if let toggleLyrics {
                         Button(action: toggleLyrics) {
                             Image(systemName: "quote.bubble").font(.system(size: 16))
@@ -72,7 +73,12 @@ struct PlaybackControls: View {
                 Text(sessionNotice).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let error = model.errorMessage {
+            if let warning = output.warning {
+                Text(warning).font(.caption).foregroundStyle(.secondary)
+            } else if model.snapshot.outputInterrupted && model.errorMessage == nil {
+                Text("音频输出已变化，点播放继续。").font(.caption).foregroundStyle(.secondary)
+            }
+            if let error = model.errorMessage, output.warning == nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(error).foregroundStyle(.red).accessibilityLabel("播放错误：\(error)")
                     if model.snapshot.state == .failed && model.canPlayNext {

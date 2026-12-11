@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 enum PlaybackState: String, Sendable {
@@ -12,6 +13,10 @@ struct PlaybackSnapshot: Equatable, Sendable {
     var duration: TimeInterval = 0
     var completedNaturally = false
     var volume: Float = 0.5
+    var sourceInfo: SupportedAudioFormat.Info?
+    var outputID: AudioDeviceID?
+    var outputRate: Double?
+    var outputInterrupted = false
 }
 
 protocol AudioEngine: Sendable {
@@ -29,8 +34,14 @@ protocol AudioEngine: Sendable {
 /// callbacks only enqueue work here; they never stop a node on its render thread.
 actor NativeAudioEngine: AudioEngine {
     nonisolated static let maximumQueuedBuffers = 3
-    private let graph: AVAudioEngine
-    private let player: AVAudioPlayerNode
+    private var graph: AVAudioEngine
+    private var player: AVAudioPlayerNode
+    private var managedOutput: Bool
+    private var device: OutputDevice?
+    private var outputID: AudioDeviceID?
+    private var outputRate: Double?
+    private var interrupted = false
+    private var needsRebuild = false
     private var reader: PCMFileReader?
     private var generation = UUID()
     private var state: PlaybackState = .idle
@@ -43,7 +54,8 @@ actor NativeAudioEngine: AudioEngine {
     private(set) var queuedBufferCount = 0
     var decodedFrameCount: AVAudioFramePosition { reader?.decodedFrames ?? 0 }
 
-    init(volume: Float = 0.5) {
+    init(volume: Float = 0.5, managedOutput: Bool = false) {
+        self.managedOutput = managedOutput
         let graph = AVAudioEngine()
         let player = AVAudioPlayerNode()
         graph.attach(player)
@@ -59,6 +71,73 @@ actor NativeAudioEngine: AudioEngine {
         player.volume = volume
     }
 
+    /// A manual change can continue playback. A hardware event always leaves an
+    /// active track paused, even when another device becomes available immediately.
+    func changeOutput(to target: OutputDevice?, resume: Bool) throws {
+        guard !managedOutput || device != target || needsRebuild else { return }
+        let playing = state == .playing
+        if playing { frozenPosition = position() }
+        managedOutput = true
+        device = target
+        outputID = nil
+        outputRate = nil
+        guard let reader else { return }
+        if playing { state = .paused }
+        if playing && (!resume || target == nil) { interrupted = true }
+        invalidateSchedule()
+        graph.stop()
+        needsRebuild = true
+        guard target != nil else { return }
+        try rebuild(reader)
+        if playing && resume { _ = try play() }
+    }
+
+    private var hardwareDeviceID: AudioDeviceID {
+        if #available(macOS 27, *) { return graph.outputNode.withAUAudioUnit { $0.deviceID } }
+        return graph.outputNode.auAudioUnit.deviceID
+    }
+
+    private func connect(_ reader: PCMFileReader) throws {
+        if managedOutput {
+            guard let device, (try? AudioHardwareDevice(id: device.id).uid) == device.uid else {
+                throw PlaybackError.outputUnavailable
+            }
+            do {
+                if #available(macOS 27, *) {
+                    try graph.outputNode.withAUAudioUnit { try $0.setDeviceID(device.id) }
+                } else {
+                    try graph.outputNode.auAudioUnit.setDeviceID(device.id)
+                }
+            } catch { throw PlaybackError.outputUnavailable }
+            guard hardwareDeviceID == device.id else { throw PlaybackError.outputUnavailable }
+            outputID = device.id
+            outputRate = graph.outputNode.outputFormat(forBus: 0).sampleRate
+        }
+        if #available(macOS 27.0, *) {
+            try graph.connectNode(player, to: graph.mainMixerNode, format: reader.format)
+        } else {
+            graph.connect(player, to: graph.mainMixerNode, format: reader.format)
+        }
+        player.volume = volume
+    }
+
+    private func rebuild(_ reader: PCMFileReader) throws {
+        // A new graph discards mixer formats negotiated for the previous device.
+        graph = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        graph.attach(player)
+        try connect(reader)
+        startFrame = try reader.seek(to: frozenPosition)
+        if state != .ended { try fillBuffers() }
+        graph.prepare()
+        needsRebuild = false
+    }
+
+    private func ensureOutput(_ reader: PCMFileReader) throws {
+        guard !managedOutput || device != nil else { throw PlaybackError.outputUnavailable }
+        if needsRebuild { try rebuild(reader) }
+    }
+
     func load(_ file: ScopedAudioFile) async throws -> PlaybackSnapshot {
         try Task.checkCancellation()
         clear()
@@ -66,12 +145,7 @@ actor NativeAudioEngine: AudioEngine {
             let reader = try PCMFileReader(file)
             self.reader = reader
             duration = reader.duration
-            if #available(macOS 27.0, *) {
-                try graph.connectNode(player, to: graph.mainMixerNode, format: reader.format)
-            } else {
-                graph.connect(player, to: graph.mainMixerNode, format: reader.format)
-            }
-            player.volume = volume
+            try connect(reader)
             state = .stopped
             try fillBuffers()
             graph.prepare()
@@ -89,6 +163,7 @@ actor NativeAudioEngine: AudioEngine {
     func play() throws -> PlaybackSnapshot {
         try Task.checkCancellation()
         guard let reader else { throw PlaybackError.cannotPlay }
+        try ensureOutput(reader)
         do {
             if state == .ended || frozenPosition >= duration {
                 invalidateSchedule()
@@ -137,6 +212,7 @@ actor NativeAudioEngine: AudioEngine {
         try Task.checkCancellation()
         guard seconds.isFinite else { throw PlaybackError.invalidSeek }
         guard let reader else { throw PlaybackError.cannotPlay }
+        try ensureOutput(reader)
         let target = min(max(0, seconds), duration)
         let wasPlaying = state == .playing
         do {
@@ -166,12 +242,27 @@ actor NativeAudioEngine: AudioEngine {
     }
 
     func snapshot() -> PlaybackSnapshot {
-        if state == .playing && !graph.isRunning {
-            clear(); state = .failed
-            AppLog.audio.error("Streaming audio output stopped unexpectedly")
+        if state == .playing {
+            frozenPosition = position()
+            if !graph.isRunning || (managedOutput && hardwareDeviceID != outputID) {
+                interruptOutput()
+            }
         }
         return PlaybackSnapshot(state: state, position: position(), duration: duration,
-                                completedNaturally: completedNaturally, volume: player.volume)
+                                completedNaturally: completedNaturally, volume: player.volume,
+                                sourceInfo: reader?.sourceInfo, outputID: outputID, outputRate: outputRate,
+                                outputInterrupted: interrupted)
+    }
+
+    private func interruptOutput() {
+        invalidateSchedule()
+        graph.stop()
+        state = .paused
+        interrupted = true
+        outputID = nil
+        outputRate = nil
+        needsRebuild = true
+        AppLog.audio.warning("Audio output interrupted, preserving playback position")
     }
 
     private func position() -> TimeInterval {
@@ -197,6 +288,10 @@ actor NativeAudioEngine: AudioEngine {
 
     private func bufferFinished(generation id: UUID, final: Bool) {
         guard generation == id, reader != nil, [.playing, .paused, .stopped].contains(state) else { return }
+        if state == .playing && !graph.isRunning {
+            interruptOutput()
+            return
+        }
         queuedBufferCount = max(0, queuedBufferCount - 1)
         if final {
             // Only the final dataPlayedBack callback can trigger queue advancement.
@@ -215,6 +310,11 @@ actor NativeAudioEngine: AudioEngine {
     }
 
     private func startPlayer() throws {
+        if managedOutput {
+            guard hardwareDeviceID == device?.id else { throw PlaybackError.outputUnavailable }
+            outputRate = graph.outputNode.outputFormat(forBus: 0).sampleRate
+        }
+        interrupted = false
         if #available(macOS 27.0, *) { try player.playAudio() }
         else { player.play() }
         guard player.isPlaying else { throw PlaybackError.cannotPlay }
@@ -232,6 +332,10 @@ actor NativeAudioEngine: AudioEngine {
         graph.disconnectNodeOutput(player)
         reader?.close()
         reader = nil
+        outputID = nil
+        outputRate = nil
+        needsRebuild = false
+        interrupted = false
         startFrame = 0
         frozenPosition = 0
         duration = 0

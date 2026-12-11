@@ -4,6 +4,7 @@ import AVFoundation
 /// of the file; close the decoder before releasing its security-scoped lease.
 final class PCMFileReader {
     static let bufferFrames: AVAudioFrameCount = 16_384
+    let sourceInfo: SupportedAudioFormat.Info
     let format: AVAudioFormat
     let length: AVAudioFramePosition
     private let startFrame: AVAudioFramePosition
@@ -16,7 +17,8 @@ final class PCMFileReader {
     private var tailPosition: AVAudioFramePosition?
 
     init(_ lease: ScopedAudioFile) throws {
-        let info = try SupportedAudioFormat.inspect(lease.url)
+        let info = try SupportedAudioFormat.inspect(lease.url, includeTechnicalDetails: true)
+        sourceInfo = info
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: lease.url, commonFormat: .pcmFormatFloat32, interleaved: false) }
         catch { throw PlaybackError.cannotDecode }
