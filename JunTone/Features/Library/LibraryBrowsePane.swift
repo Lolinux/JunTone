@@ -19,7 +19,10 @@ struct LibraryBrowsePane: View {
     let openArtist: (LibraryArtistID) -> Void
     let openSongs: (LibraryArtistID) -> Void
     let back: () -> Void
-    @State private var query = ""
+    @Binding var query: String
+    @AppStorage("library.albumPresentation") private var presentation: AlbumPresentation = .wall
+
+    private enum AlbumPresentation: String { case wall, list }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +43,16 @@ struct LibraryBrowsePane: View {
                 TextField(page == .artists ? "筛选艺术家" : "筛选专辑", text: $query)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 320).help("支持拼音及首字母")
                 Spacer()
+                if page != .artists {
+                    Picker("专辑视图", selection: $presentation) {
+                        Label("专辑墙", systemImage: "square.grid.2x2")
+                            .tag(AlbumPresentation.wall).help("专辑墙")
+                        Label("列表", systemImage: "list.bullet")
+                            .tag(AlbumPresentation.list).help("列表")
+                    }
+                    .labelsHidden().labelStyle(.iconOnly).pickerStyle(.segmented)
+                    .fixedSize().accessibilityLabel("专辑视图")
+                }
             }.padding(.horizontal, 20).padding(.bottom, 12)
             Divider()
             if let catalog { entries(catalog) }
@@ -73,26 +86,71 @@ struct LibraryBrowsePane: View {
                 }
             }
         case .albums:
-            albumEntries(catalog.albums)
+            albumEntries(catalog.browsableAlbums(artist: nil, query: query))
         case .artist(let id):
-            albumEntries(catalog.artist(id)?.albums.compactMap(catalog.album).sorted {
-                let title = $0.title.localizedStandardCompare($1.title)
-                if title != .orderedSame { return title == .orderedAscending }
-                return ($0.artist ?? "") < ($1.artist ?? "")
-            } ?? [])
+            albumEntries(catalog.browsableAlbums(artist: id, query: query))
         }
     }
 
-    @ViewBuilder private func albumEntries(_ all: [LibraryCatalog.Album]) -> some View {
-        let search = LibraryNameQuery(query)
-        let albums = all.filter { $0.matches(search) }
-        if albums.isEmpty { empty("没有专辑") }
-        else { List(albums) { album in LibraryAlbumButton(album: album) { openAlbum(album.id) } } }
+    @ViewBuilder private func albumEntries(_ albums: [LibraryCatalog.Album]) -> some View {
+        if albums.isEmpty {
+            empty("没有专辑")
+        } else if presentation == .wall {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 20)], alignment: .leading, spacing: 24) {
+                    ForEach(albums) { album in
+                        AlbumCoverButton(album: album) { openAlbum(album.id) }
+                    }
+                }.padding(20)
+            }.accessibilityIdentifier("album-wall")
+        } else {
+            List(albums) { album in LibraryAlbumButton(album: album) { openAlbum(album.id) } }
+                .accessibilityIdentifier("album-list")
+        }
     }
 
     private func empty(_ label: String) -> some View {
         ContentUnavailableView(LibraryNameQuery(query).isEmpty ? label : "没有匹配的结果", systemImage: "magnifyingglass")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct AlbumCoverButton: View {
+    let album: LibraryCatalog.Album
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let artist = album.artist ?? "未知艺术家"
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        GeometryReader { geometry in
+                            AlbumArtwork(data: album.artwork, size: geometry.size.width)
+                        }
+                    }
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(hovering ? Color.accentColor : Color.primary.opacity(0.09),
+                                          lineWidth: hovering ? 2 : 1)
+                    }
+                    .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                Text(album.title).font(.body.weight(.semibold)).lineLimit(1).padding(.top, 10)
+                HStack(spacing: 6) {
+                    Text(artist).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text("\(album.tracks.count) 首").monospacedDigit().fixedSize()
+                }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 3)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("\(album.title) · \(artist)")
+        .accessibilityLabel("\(album.title)，\(artist)，\(album.tracks.count) 首")
+        .accessibilityHint("查看专辑歌曲")
     }
 }
 

@@ -9,6 +9,9 @@ struct WelcomeView: View {
     @State private var excludedSearch: LibrarySearchModel
     @State private var browseSearch: LibrarySearchModel
     @State private var destination: MusicDestination? = .library
+    @State private var albumQuery = ""
+    @State private var artistQuery = ""
+    @State private var artistAlbumQuery = ""
     @State private var browseDetail: LibraryBrowseDetail?
     @State private var selectedAlbumFilter: LibraryAlbumSelection = .all
     @State private var catalogResult: (context: CatalogContext, catalog: LibraryCatalog)?
@@ -61,6 +64,14 @@ struct WelcomeView: View {
         case nil: return destination == .albums ? .albums : .artists
         }
     }
+    private func filterText(for page: LibraryBrowsePage) -> Binding<String> {
+        switch page {
+        case .albums: $albumQuery
+        case .artists: $artistQuery
+        case .artist: $artistAlbumQuery
+        }
+    }
+
     private var visibleTracks: [LibraryTrack] {
         let matches: Set<String>?
         if activeAlbumFilter != .all { matches = catalog?.trackIDs(for: activeAlbumFilter) ?? [] }
@@ -95,8 +106,8 @@ struct WelcomeView: View {
                             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     } else if let page = browsePage {
                         LibraryBrowsePane(catalog: catalog, page: page, openAlbum: openAlbum,
-                                          openArtist: { open(.artist($0)) }, openSongs: { open(.songs($0)) },
-                                          back: { open(nil) })
+                                          openArtist: { artistAlbumQuery = ""; open(.artist($0)) }, openSongs: { open(.songs($0)) },
+                                          back: { open(nil) }, query: filterText(for: page))
                             .id(page)
                             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     } else {

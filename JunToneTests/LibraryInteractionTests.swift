@@ -252,3 +252,31 @@ final class LibraryInteractionTests: XCTestCase {
         XCTAssertEqual(LibraryTableData.playable(Array(rows.reversed()), selected: [tracks[3].id,tracks[0].id]), [tracks[3],tracks[0]])
     }
 }
+
+extension LibraryInteractionTests {
+    func testAlbumWallAndListShareScopedResultsAndUseFirstAvailableArtwork() throws {
+        let tracks = (1...5).map { LibraryTrack(relativePath: "\($0).flac", sourceID: "one") }
+        let art = Data([4, 9])
+        let tags = [
+            TrackMetadata(artist: "甲", album: "晴天", albumArtist: "群星"),
+            TrackMetadata(artist: "乙", album: "晴天", artwork: art, albumArtist: "群星"),
+            TrackMetadata(artist: "丙", album: "晴天"),
+            TrackMetadata(artist: "甲", album: "冬日"),
+            TrackMetadata(artist: "甲")
+        ]
+        let catalog = try LibraryCatalog(MusicLibrarySnapshot(tracks: tracks,
+            metadata: Dictionary(uniqueKeysWithValues: zip(tracks.map(\.id), tags))), source: nil)
+        let artist = try XCTUnwrap(catalog.artists.first { $0.name == "甲" })
+        XCTAssertEqual(catalog.browsableAlbums(artist: nil, query: "qt").count, 2)
+        let results = catalog.browsableAlbums(artist: artist.id, query: "qingtian")
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results.first?.artist, "群星")
+        XCTAssertEqual(results.first?.artwork, art)
+        XCTAssertEqual(results.first?.tracks.count, 2)
+        XCTAssertEqual(catalog.browsableAlbums(artist: artist.id, query: "").map(\.id),
+                       catalog.albums.filter { artist.albums.contains($0.id) }.map(\.id))
+        XCTAssertTrue(catalog.browsableAlbums(artist: LibraryArtistID(name: "missing"), query: "").isEmpty)
+        XCTAssertTrue(catalog.browsableAlbums(artist: nil, query: "not-found").isEmpty)
+        XCTAssertNil(catalog.browsableAlbums(artist: artist.id, query: "dr").first?.artwork)
+    }
+}

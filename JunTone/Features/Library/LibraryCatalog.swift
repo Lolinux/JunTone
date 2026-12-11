@@ -80,6 +80,15 @@ struct LibraryCatalog: Sendable {
     func album(_ id: LibraryAlbumID) -> Album? { albumPositions[id].map { albums[$0] } }
     func artist(_ id: LibraryArtistID) -> Artist? { artistPositions[id].map { artists[$0] } }
 
+    func browsableAlbums(artist id: LibraryArtistID?, query: String) -> [Album] {
+        let search = LibraryNameQuery(query)
+        if let id {
+            guard let membership = artist(id)?.albums else { return [] }
+            return albums.filter { membership.contains($0.id) && $0.matches(search) }
+        }
+        return search.isEmpty ? albums : albums.filter { $0.matches(search) }
+    }
+
     func trackIDs(for selection: LibraryAlbumSelection) -> Set<String>? {
         switch selection {
         case .all: nil
