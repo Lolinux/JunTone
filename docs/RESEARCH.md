@@ -365,3 +365,11 @@ Apple [NavigationSplitView](https://developer.apple.com/documentation/swiftui/na
 生产NativeAudioEngine/PlaybackModel从头播放B录音的MP3 VBR→ALAC两个版本，350.784678708秒后第二项自然结束，无跳转。该探针使用直接文件访问与开发引用，不能由它推出沙盒授权；正常GUI另验证了六种新增编码/位深启动、同目录LRC标记、缺信息回退、保存列表/队列隔离、移动还原后重试、37秒暂停重启与继续到44.604秒。全局外观曾临时切深色，检查后已恢复原自动模式。
 
 真实错误界面显示当前文件失败，却画暂停图标，原因是UI只收到isPlaying。改为完整状态后，正常沙盒的曲库、序号和队列均显示播放失败；停止也不再画暂停。4项新回归覆盖映射和局部刷新/选择/封面，最终341项通过。音频实现未改，因此不把UI修复前完成的连续播放说成新的后端性能测量。完整范围见V0_1_ACCEPTANCE与VALIDATION。
+
+## v0.4 第一批输出策略（2026-12-11）
+
+用 [AUAudioUnit.setDeviceID](https://developer.apple.com/documentation/audiotoolbox/auaudiounit/setdeviceid%28_%3A%29) 设置应用播放图的输出设备，启动后核对设备 ID 和输出节点的采样率。系统默认设备与设备列表通过 Core Audio 监听。系统媒体命令采用 [MPRemoteCommandCenter](https://developer.apple.com/documentation/mediaplayer/handling-external-player-events-notifications)，播放状态由 [MPNowPlayingInfoCenter](https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter/playbackstate) 发布。
+
+本机内建输出报告 44.1、48、88.2 和 96 kHz，当前为 48 kHz。192 kHz 音源超过该设备报告的范围。自动匹配涉及设备级设置、其他应用共用设备和格式重建，首批只核对能力并提示转换，未写入硬件采样率。后续如需自动匹配，应在支持目标采样率的外置设备上单独验证切换、失败恢复及播放中断。
+
+两个 FLAC 样本的压缩流位深字段均为 0。Audio File Services 的原始位深属性与文件头均为 24 位。测试中的 FLAC 编码器也可能忽略 16 位提示，测试改用文件内 STREAMINFO 的实际位深交叉核对。
