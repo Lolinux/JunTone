@@ -62,6 +62,17 @@ import XCTest
         XCTAssertEqual(applied, restored.state)
     }
 
+    func testUnavailableBandDoesNotChangeLowRateAudio() throws {
+        let renderer = try EQTestRenderer(rate: 22050)
+        var state = EqualizerState(enabled: true)
+        state.curve.setGain(12, at: 9)
+        renderer.node.apply(state)
+        XCTAssertEqual(try renderer.response(8000), 0, accuracy: 0.01)
+        state.curve.setGain(-4, at: 5)
+        renderer.node.apply(state)
+        XCTAssertEqual(try renderer.response(1000), -4, accuracy: 0.1)
+    }
+
     func testAllBandsAndLiveBypassOnSameGraph() throws {
         let renderer = try EQTestRenderer(rate: 48000)
         var state = EqualizerState()
@@ -77,6 +88,11 @@ import XCTest
         state.curve.setPreamp(-5)
         renderer.node.apply(state)
         XCTAssertEqual(try renderer.response(1000), -5, accuracy: 0.1)
+        renderer.player.volume = 0
+        XCTAssertLessThan(try renderer.response(1000), -90)
+        renderer.player.volume = 0.5
+        XCTAssertEqual(try renderer.response(1000), -11.02, accuracy: 0.1)
+        renderer.player.volume = 1
         state.enabled = false
         renderer.node.apply(state)
         XCTAssertEqual(try renderer.response(1000), 0, accuracy: 0.01)

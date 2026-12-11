@@ -55,7 +55,7 @@ struct AppearancePreferences: Codable, Equatable {
 
 @MainActor @Observable
 final class AppearanceModel {
-    enum Page { case interface, lyrics, audio }
+    enum Page { case interface, lyrics, audio, equalizer }
     static let key = "workspace.appearance.v1"
     private let defaults: UserDefaults
     var page: Page = .interface
@@ -87,7 +87,7 @@ final class AppearanceModel {
             reset.lyrics = value.lyrics
             value = reset
         case .lyrics: value.lyrics = LyricStyle()
-        case .audio: break // Output preferences are stored separately.
+        case .audio, .equalizer: break // Output preferences are stored separately.
         }
     }
 }

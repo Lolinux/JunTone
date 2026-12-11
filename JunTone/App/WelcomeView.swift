@@ -122,8 +122,8 @@ struct WelcomeView: View {
             Divider()
             PlaybackControls(
                 model: playback, output: workspace.output,
-                openAudioSettings: {
-                    workspace.appearance.page = .audio
+                openAudioSettings: { page in
+                    workspace.appearance.page = page
                     openSettings()
                 },
                 metadata: playback.selectedTrack.map { metadata.value(for: $0) } ?? TrackMetadata(),

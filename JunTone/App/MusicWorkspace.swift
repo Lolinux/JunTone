@@ -11,6 +11,7 @@ final class MusicWorkspace {
     let library: MusicLibraryModel
     let playback: PlaybackModel
     let output: AudioOutputModel
+    let equalizer: EqualizerModel
     let systemPlayback: SystemPlayback
     let playbackSession: PlaybackSessionController
     let playlists: PlaylistModel
@@ -49,6 +50,7 @@ final class MusicWorkspace {
         let metadata = TrackMetadataService()
         let engine = NativeAudioEngine(managedOutput: true)
         self.output = AudioOutputModel(engine: engine)
+        self.equalizer = EqualizerModel(engine: engine)
         let playback = PlaybackModel(engine: engine, preferences: PlaybackModePreferences(), volumePreferences: PlaybackVolumePreferences())
         let library = MusicLibraryModel(service: MusicLibraryService(index: index, metadata: metadata), sourcesChanged: { [weak playback] bookmarks in
             playback?.reconcileSources(bookmarks)

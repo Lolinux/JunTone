@@ -3,7 +3,7 @@ import SwiftUI
 struct PlaybackControls: View {
     let model: PlaybackModel
     let output: AudioOutputModel
-    let openAudioSettings: () -> Void
+    let openAudioSettings: (AppearanceModel.Page) -> Void
     var metadata = TrackMetadata()
     var isQueueVisible = false
     var toggleQueue: (() -> Void)?

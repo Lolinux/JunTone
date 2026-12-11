@@ -37,7 +37,7 @@ struct JunToneApp: App {
             }
         }
         Settings {
-            if let workspace { AppearanceSettings(model: workspace.appearance, output: workspace.output, playback: workspace.playback) }
+            if let workspace { AppearanceSettings(model: workspace.appearance, output: workspace.output, playback: workspace.playback, equalizer: workspace.equalizer) }
         }
         Window("音乐文件夹", id: "music-folders") {
             if let workspace { MusicFolderManager(workspace: workspace).workspaceAppearance(workspace.appearance.value) }

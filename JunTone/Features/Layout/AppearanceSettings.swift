@@ -4,6 +4,7 @@ struct AppearanceSettings: View {
     @Bindable var model: AppearanceModel
     let output: AudioOutputModel
     let playback: PlaybackModel
+    let equalizer: EqualizerModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,19 +12,22 @@ struct AppearanceSettings: View {
                 Text("外观").tag(AppearanceModel.Page.interface)
                 Text("歌词").tag(AppearanceModel.Page.lyrics)
                 Text("音频").tag(AppearanceModel.Page.audio)
+                Text("均衡器").tag(AppearanceModel.Page.equalizer)
             }
-            .labelsHidden().pickerStyle(.segmented).frame(width: 270).padding(.vertical, 18)
+            .labelsHidden().pickerStyle(.segmented).frame(width: 340).padding(.vertical, 18)
             Form {
                 switch model.page {
                 case .interface: interfaceSection
                 case .lyrics: lyricsSection
                 case .audio: OutputSettings(output: output, playback: playback)
+                case .equalizer: EqualizerSettings(model: equalizer, sampleRate: playback.snapshot.sourceInfo?.sampleRate)
                 }
             }.formStyle(.grouped)
             Divider()
             HStack {
                 Button("恢复默认") {
-                    if model.page == .audio {
+                    if model.page == .equalizer { equalizer.reset() }
+                    else if model.page == .audio {
                         playback.replayGain?.select(.off)
                         if output.uid != nil { output.select(nil) }
                     } else { model.reset(model.page) }
@@ -33,7 +37,7 @@ struct AppearanceSettings: View {
                 Text("更改自动保存").foregroundStyle(.secondary).font(.caption)
             }.padding(16)
         }
-        .frame(width: 500, height: model.page == .interface ? 490 : 658)
+        .frame(width: model.page == .equalizer ? 550 : 500, height: model.page == .interface ? 490 : 658)
         .navigationTitle("设置")
         .preferredColorScheme(model.value.theme.colorScheme)
     }
@@ -42,6 +46,7 @@ struct AppearanceSettings: View {
         switch model.page {
         case .interface: model.value.theme == .system && model.value.interface == InterfaceStyle()
         case .lyrics: model.value.lyrics == LyricStyle()
+        case .equalizer: equalizer.state == EqualizerState() && equalizer.selected == EqualizerPreset.builtIns.first
         case .audio: output.isChanging || (output.uid == nil && (playback.replayGain?.mode ?? .off) == .off)
         }
     }
