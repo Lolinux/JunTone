@@ -128,6 +128,20 @@ final class WorkspaceLayoutTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(sidebar.frame.width, 240, accuracy: 1)
+
+        // The split view may still be collapsed when SwiftUI supplies the new template.
+        model.setSidebarVisible(false)
+        observer.restoreIfNeeded()
+        sidebar.isHidden = true
+        model.apply(LayoutPreset.standard.layout)
+        observer.restoreIfNeeded()
+        sidebar.isHidden = false
+        NotificationCenter.default.post(name: NSSplitView.didResizeSubviewsNotification, object: split)
+        for _ in 0..<50 {
+            if abs(sidebar.frame.width - 190) < 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(sidebar.frame.width, 190, accuracy: 1)
     }
 }
 
@@ -248,5 +262,22 @@ extension WorkspaceLayoutTests {
         XCTAssertEqual(try LayoutTemplate.read(from: url), item)
         try (item.encoded() + Data(repeating: 32, count: LayoutTemplate.maximumBytes)).write(to: url)
         XCTAssertThrowsError(try LayoutTemplate.read(from: url))
+    }
+}
+
+extension WorkspaceLayoutTests {
+    func testIdenticalTemplatesKeepOneExplicitSelectionAcrossRestart() throws {
+        let prefs = try preferences(), model = WorkspaceLayoutModel(preferences: prefs)
+        try model.saveTemplate(named: "办公")
+        try model.saveTemplate(named: "阅读")
+        XCTAssertEqual(model.selectedName, "阅读")
+        let reopened = WorkspaceLayoutModel(preferences: prefs)
+        XCTAssertEqual(reopened.selectedName, "阅读")
+        reopened.apply(try XCTUnwrap(reopened.templates.first))
+        XCTAssertEqual(reopened.selectedName, "办公")
+        reopened.setSidebarWidth(245)
+        XCTAssertNil(reopened.selectedName)
+        reopened.reset()
+        XCTAssertEqual(reopened.selectedName, "默认")
     }
 }

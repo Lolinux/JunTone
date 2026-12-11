@@ -103,23 +103,8 @@ struct WelcomeView: View {
                         libraryPane.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .overlay {
-                    GeometryReader { geometry in
-                        Group {
-                            if workspace.isLyricsVisible {
-                                ResizableMusicPanel(layout: workspace.layout, panel: .lyrics, availableWidth: max(0, geometry.size.width - 24)) {
-                                    LyricsPanel(model: workspace.lyrics, playback: playback) { workspace.isLyricsVisible = false }
-                                }
-                            } else if workspace.isQueueVisible {
-                                ResizableMusicPanel(layout: workspace.layout, panel: .queue, availableWidth: max(0, geometry.size.width - 24)) {
-                                    PlaybackQueuePanel(model: playback, library: library.library) { workspace.isQueueVisible = false }
-                                }
-                            }
-                        }
-                        .frame(maxHeight: max(0, geometry.size.height - 24), alignment: .top)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    }
+                .overlay(alignment: .topTrailing) {
+                    WorkspacePanels(workspace: workspace)
                 }
             }.navigationSplitViewStyle(.balanced)
             Divider()
@@ -127,6 +112,7 @@ struct WelcomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
+        .modifier(LayoutChooser(model: workspace.layout))
         .background(MainWindowFrameObserver().frame(width: 0, height: 0))
         .task {
             library.restoreIfNeeded()
@@ -193,10 +179,9 @@ struct WelcomeView: View {
         .onChange(of: playback.errorMessage) { if playback.errorMessage != nil { library.checkAvailability() } }
         .onChange(of: lyricsRequest) { if workspace.isLyricsVisible { workspace.lyrics.configure(lyricsRequest) } }
         .onChange(of: workspace.isLyricsVisible) {
-            if workspace.isLyricsVisible { workspace.isQueueVisible = false; workspace.lyrics.configure(lyricsRequest) }
+            if workspace.isLyricsVisible { workspace.lyrics.configure(lyricsRequest) }
         }
-        .onChange(of: workspace.isQueueVisible) { if workspace.isQueueVisible { workspace.isLyricsVisible = false } }
-        .onExitCommand { workspace.isQueueVisible = false; workspace.isLyricsVisible = false }
+        .onExitCommand { workspace.layout.setPanel(nil) }
     }
 
     private var libraryPane: some View {

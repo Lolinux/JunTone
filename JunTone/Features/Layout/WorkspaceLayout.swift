@@ -45,6 +45,7 @@ struct WorkspaceLayout: Codable, Equatable, Sendable {
 @MainActor
 struct WorkspaceLayoutPreferences {
     static let key = "workspace.layout.v1"
+    static let selectionKey = "workspace.template.selection.v1"
     let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -76,11 +77,21 @@ final class WorkspaceLayoutModel {
     private(set) var value: WorkspaceLayout
     private(set) var templates: [LayoutTemplate] = []
     private(set) var templatesUnavailable = false
+    private var preferredTemplate: String?
+
+    var selectedName: String? {
+        if let preferredTemplate, templates.contains(where: { $0.name == preferredTemplate && $0.layout == value }) {
+            return preferredTemplate
+        }
+        return LayoutPreset.allCases.first { $0.layout == value }?.rawValue
+            ?? templates.first { $0.layout == value }?.name
+    }
     @ObservationIgnored private let preferences: WorkspaceLayoutPreferences
 
     init(preferences: WorkspaceLayoutPreferences = WorkspaceLayoutPreferences()) {
         self.preferences = preferences
         value = preferences.load()
+        preferredTemplate = preferences.defaults.string(forKey: WorkspaceLayoutPreferences.selectionKey)
         do { templates = try preferences.loadTemplates() }
         catch {
             templatesUnavailable = true
@@ -99,7 +110,21 @@ final class WorkspaceLayoutModel {
         setPanel(value.panel == .both ? (target == .queue ? .lyrics : .queue) : nil)
     }
 
-    func apply(_ layout: WorkspaceLayout) { update { $0 = layout } }
+    func apply(_ layout: WorkspaceLayout) {
+        prefer(nil)
+        update { $0 = layout }
+    }
+
+    func apply(_ template: LayoutTemplate) {
+        prefer(template.name)
+        update { $0 = template.layout }
+    }
+
+    private func prefer(_ name: String?) {
+        preferredTemplate = name
+        preferences.defaults.set(name, forKey: WorkspaceLayoutPreferences.selectionKey)
+    }
+
     func reset() { apply(LayoutPreset.standard.layout) }
 
     private func nameTaken(_ name: String) -> Bool {
@@ -128,7 +153,7 @@ final class WorkspaceLayoutModel {
         let next = templates + [item]
         try preferences.saveTemplates(next)
         templates = next
-        apply(item.layout)
+        apply(item)
     }
 
     func deleteTemplate(_ item: LayoutTemplate) throws {
@@ -136,6 +161,7 @@ final class WorkspaceLayoutModel {
         let next = templates.filter { $0 != item }
         try preferences.saveTemplates(next)
         templates = next
+        if preferredTemplate == item.name { prefer(nil) }
     }
 
     private func update(_ change: (inout WorkspaceLayout) -> Void) {

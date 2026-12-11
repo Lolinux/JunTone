@@ -32,7 +32,7 @@ struct NativeSidebarLayoutObserver: NSViewRepresentable {
                 if let found = view as? NSSplitView, found.isVertical {
                     split = found
                     resizeObserver = NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: found)
-                        .sink { [weak self] _ in MainActor.assumeIsolated { self?.recordDrag() } }
+                        .sink { [weak self] _ in MainActor.assumeIsolated { self?.splitResized() } }
                     restoreIfNeeded()
                     return
                 }
@@ -62,6 +62,19 @@ struct NativeSidebarLayoutObserver: NSViewRepresentable {
                 split.layoutSubtreeIfNeeded()
                 self.restoring = false
             }
+        }
+
+        private func splitResized() {
+            guard !restoring, let split,
+                  let column = split.arrangedSubviews.first(where: { self.isDescendant(of: $0) }) else { return }
+            // SwiftUI can deliver a template while AppKit still has the sidebar collapsed.
+            // Retry once it actually opens, without persisting intermediate animation widths.
+            guard model.value.sidebarVisible, !split.isSubviewCollapsed(column) else {
+                requestedWidth = nil
+                return
+            }
+            recordDrag()
+            if requestedWidth != model.value.sidebarWidth { restoreIfNeeded() }
         }
 
         private func recordDrag() {

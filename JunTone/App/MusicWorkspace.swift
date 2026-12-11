@@ -17,12 +17,18 @@ final class MusicWorkspace {
     var pendingFolderAdd = false
     let layout = WorkspaceLayoutModel()
     var isQueueVisible: Bool {
-        get { layout.value.panel == .queue }
-        set { if newValue { layout.setPanel(.queue) } else if isQueueVisible { layout.setPanel(nil) } }
+        get { layout.value.shows(.queue) }
+        set {
+            guard newValue != isQueueVisible else { return }
+            if newValue { layout.setPanel(.queue) } else { layout.hide(.queue) }
+        }
     }
     var isLyricsVisible: Bool {
-        get { layout.value.panel == .lyrics }
-        set { if newValue { layout.setPanel(.lyrics) } else if isLyricsVisible { layout.setPanel(nil) } }
+        get { layout.value.shows(.lyrics) }
+        set {
+            guard newValue != isLyricsVisible else { return }
+            if newValue { layout.setPanel(.lyrics) } else { layout.hide(.lyrics) }
+        }
     }
     @ObservationIgnored private var observers: [AnyCancellable] = []
 

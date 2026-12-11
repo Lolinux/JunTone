@@ -28,6 +28,9 @@ struct JunToneApp: App {
                 if let workspace {
                     Button(workspace.isLyricsVisible ? "隐藏歌词" : "显示歌词") { workspace.isLyricsVisible.toggle() }
                     Button(workspace.isQueueVisible ? "隐藏播放队列" : "显示播放队列") { workspace.isQueueVisible.toggle() }
+                    Button("收起悬浮面板") { workspace.layout.setPanel(nil) }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(workspace.layout.value.panel == nil)
                     Divider()
                     Button("恢复默认布局") { workspace.layout.reset() }
                 }
