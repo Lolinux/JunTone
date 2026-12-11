@@ -307,6 +307,18 @@ final class PlaybackModel {
         }
     }
 
+    /// Read the renderer at the keypress, independently of the 200 ms display ticker.
+    func lyricPosition(for trackID: String) async -> TimeInterval? {
+        guard selectedTrack?.id == trackID, canSeek else { return nil }
+        if let resumePosition { return resumePosition }
+        let token = session, command = commandID
+        let value = await engine.snapshot()
+        guard !Task.isCancelled, session == token, commandID == command, selectedTrack?.id == trackID,
+              canSeek, [.playing, .paused, .ended].contains(value.state), !value.completedNaturally,
+              value.position.isFinite, value.position >= 0, value.position <= value.duration else { return nil }
+        return value.position
+    }
+
     func seek(to seconds: TimeInterval) {
         guard canSeek else { return }
         activityRevision &+= 1

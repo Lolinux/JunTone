@@ -77,3 +77,69 @@ final class LyricEditingTests: XCTestCase {
         XCTAssertThrowsError(try plain.export().encoded())
     }
 }
+
+extension LyricEditingTests {
+    func testNewLyricsPasteSplitsLinesAndUndoesTheWholePaste() throws {
+        let draft = LyricDraft(document: nil)
+        XCTAssertEqual(draft.rows.count, 1)
+        let first = try draft.paste("甲\r\n乙\r\n\r\n丙\n", after: draft.rows.first?.id)
+        XCTAssertEqual(draft.rows.map(\.text), ["甲", "乙", "", "丙"])
+        XCTAssertEqual(draft.rows.first?.id, first)
+        XCTAssertFalse(draft.isTimed)
+        XCTAssertEqual(try LyricsDocument.parse(draft.export().encoded()).lines.count, 3)
+        draft.undo()
+        XCTAssertEqual(draft.rows.map(\.text), [""])
+        XCTAssertFalse(draft.isDirty)
+        draft.redo()
+        XCTAssertEqual(draft.rows.last?.text, "丙")
+        XCTAssertThrowsError(try draft.paste("   \n ", after: first))
+        XCTAssertThrowsError(try draft.paste(String(repeating: "x\n", count: 20_001), after: nil))
+        XCTAssertEqual(draft.rows.count, 4)
+    }
+
+    func testPlainTextMarksAdvanceAndBlockMixedOrReversedTimes() throws {
+        let draft = try draft("甲\n乙\n丙")
+        let ids = draft.rows.map(\.id)
+        XCTAssertEqual(draft.mark(ids[0], at: 1.1236), ids[1])
+        XCTAssertEqual(draft.timeLabel(for: draft.rows[0]), "00:01.124")
+        XCTAssertThrowsError(try draft.export().encoded())
+        XCTAssertEqual(draft.mark(ids[1], at: 2.111), ids[2])
+        XCTAssertNil(draft.mark(ids[2], at: 1.5))
+        XCTAssertThrowsError(try draft.export().encoded())
+        try draft.setTime("00:03.45", for: ids[2])
+        XCTAssertEqual(try LyricsDocument.parse(draft.export().encoded()).lines.map(\.time), [1.124, 2.111, 3.45])
+        draft.undo()
+        XCTAssertThrowsError(try draft.export().encoded())
+        draft.redo()
+        try draft.setTime("", for: ids[2])
+        XCTAssertThrowsError(try draft.export().encoded())
+    }
+
+    func testDirectTimesUseDisplayedOffsetAndNudgeOnlyOneLine() throws {
+        let draft = try draft("[00:01]A\n[00:03]B")
+        let id = draft.rows[0].id
+        draft.shift(by: 500)
+        try draft.setTime("0:00.2", for: id)
+        draft.nudge(id, by: -100)
+        XCTAssertEqual(draft.rows.map(draft.timeLabel), ["00:00.100", "00:03.500"])
+        draft.undo()
+        XCTAssertEqual(draft.timeLabel(for: draft.rows[0]), "00:00.200")
+        _ = draft.mark(id, at: 1.605)
+        XCTAssertEqual(try LyricsDocument.parse(draft.export().encoded()).lines.map(\.time), [1.605, 3.5])
+        for invalid in ["00:60", "01:11.5555", "-1:01", "abc", "10000:00", "0:1", "0:03x"] {
+            XCTAssertThrowsError(try draft.setTime(invalid, for: id))
+        }
+        XCTAssertEqual(draft.timeLabel(for: draft.rows[0]), "00:01.605")
+    }
+
+    func testPastingInsideAnExistingLinePreservesOtherTimestamps() throws {
+        let draft = try draft("[00:01]A\n[00:04]B")
+        let original = draft.rows
+        let id = try draft.paste("一\n二", after: original[0].id)
+        XCTAssertEqual(draft.rows.map(\.text), ["A", "一", "二", "B"])
+        XCTAssertEqual(draft.rows.map(\.milliseconds), [1000, nil, nil, 4000])
+        XCTAssertEqual(draft.rows[1].id, id)
+        draft.undo()
+        XCTAssertEqual(draft.rows, original)
+    }
+}

@@ -795,3 +795,27 @@ private struct SourceModelFiles: PlaybackFileProviding {
         return ScopedAudioFile(url: root.appending(path: track.relativePath), root: root, access: RecordingAccess(root: root))
     }
 }
+
+extension PlaybackModelTests {
+    func testLyricMarkReadsEngineClockAndRejectsOtherSongs() async throws {
+        let engine = ModelTestEngine()
+        let model = PlaybackModel(engine: engine, files: ModelTestFiles())
+        model.play(tracks[0], in: tracks, bookmark: Data())
+        try await settle(model)
+        _ = try await engine.seek(to: 10.375)
+        let time = await model.lyricPosition(for: tracks[0].id)
+        XCTAssertEqual(time, 10.375)
+        model.togglePlayback()
+        try await settle(model)
+        let paused = await model.lyricPosition(for: tracks[0].id)
+        XCTAssertEqual(paused, 10.375)
+        model.next()
+        let loading = await model.lyricPosition(for: tracks[1].id)
+        XCTAssertNil(loading)
+        try await settle(model)
+        let wrong = await model.lyricPosition(for: tracks[0].id)
+        XCTAssertNil(wrong)
+        model.reset()
+        try await settle(model)
+    }
+}
