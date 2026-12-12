@@ -96,12 +96,21 @@ struct NativeSidebarLayoutObserver: NSViewRepresentable {
 /// AppKit handles window position/size and screen changes independently of
 /// music data. Keep any existing SwiftUI autosave name rather than replacing it.
 struct MainWindowFrameObserver: NSViewRepresentable {
-    func makeNSView(context: Context) -> Observer { Observer() }
+    let attached: (NSWindow) -> Void
+    func makeNSView(context: Context) -> Observer { Observer(attached: attached) }
     func updateNSView(_ view: Observer, context: Context) {}
     final class Observer: NSView {
+        private let attached: (NSWindow) -> Void
+        init(attached: @escaping (NSWindow) -> Void) {
+            self.attached = attached
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window, window.frameAutosaveName.isEmpty else { return }
+            guard let window else { return }
+            attached(window)
+            guard window.frameAutosaveName.isEmpty else { return }
             if !window.setFrameAutosaveName("JunTone.MainWindow") {
                 AppLog.persistence.warning("Main window frame autosave could not be configured")
             }

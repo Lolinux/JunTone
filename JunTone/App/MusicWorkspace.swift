@@ -23,6 +23,8 @@ final class MusicWorkspace {
 
     let appearance = AppearanceModel()
     let layout = WorkspaceLayoutModel()
+    let listeningPreferences = ListeningPreferencesModel()
+    @ObservationIgnored lazy var listening = ListeningSurfaces(workspace: self)
     var isQueueVisible: Bool {
         get { layout.value.panel == .queue }
         set {
@@ -79,5 +81,20 @@ final class MusicWorkspace {
         observers.append(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak library] _ in
             Task { @MainActor in library?.restoreIfNeeded(); library?.checkAvailability() }
         })
+        observeLyricsRequest()
+    }
+
+    private func observeLyricsRequest() {
+        let request: (Bool, LyricsRequest?) = withObservationTracking {
+            let settings = listeningPreferences.value
+            guard isLyricsVisible || settings.menuLyrics || settings.desktopLyrics else { return (false, nil) }
+            guard let track = playback.selectedTrack else { return (true, nil) }
+            let tags = library.library.metadata[track.id] ?? TrackMetadata()
+            return (true, LyricsRequest(track: track, title: tags.displayTitle(for: track), artist: tags.artist,
+                                        musicBookmark: track.sourceID.flatMap { library.playbackBookmarks[$0] }))
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeLyricsRequest() }
+        }
+        if request.0 { lyrics.configure(request.1) }
     }
 }

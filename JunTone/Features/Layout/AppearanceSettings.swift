@@ -5,6 +5,7 @@ struct AppearanceSettings: View {
     let output: AudioOutputModel
     let playback: PlaybackModel
     let equalizer: EqualizerModel
+    @Bindable var listening: ListeningPreferencesModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,7 +31,10 @@ struct AppearanceSettings: View {
                     else if model.page == .audio {
                         playback.replayGain?.select(.off)
                         if output.uid != nil { output.select(nil) }
-                    } else { model.reset(model.page) }
+                    } else {
+                        if model.page == .lyrics { listening.resetDesktopStyle() }
+                        model.reset(model.page)
+                    }
                 }
                     .disabled(isDefault)
                 Spacer()
@@ -46,6 +50,8 @@ struct AppearanceSettings: View {
         switch model.page {
         case .interface: model.value.theme == .system && model.value.interface == InterfaceStyle()
         case .lyrics: model.value.lyrics == LyricStyle()
+            && listening.value.desktopTransparency == ListeningPreferences().desktopTransparency
+            && listening.value.desktopFontSize == ListeningPreferences().desktopFontSize
         case .equalizer: equalizer.state == EqualizerState() && equalizer.selected == EqualizerPreset.builtIns.first
         case .audio: output.isChanging || (output.uid == nil && (playback.replayGain?.mode ?? .off) == .off)
         }
@@ -53,6 +59,30 @@ struct AppearanceSettings: View {
 
     @ViewBuilder private var lyricsSection: some View {
         let style = model.value.lyrics
+        Section("歌词显示位置") {
+            Toggle("菜单栏歌词", isOn: $listening.value.menuLyrics)
+            Toggle("桌面歌词", isOn: $listening.value.desktopLyrics)
+            HStack {
+                Slider(value: $listening.value.desktopTransparency, in: 0...1) {
+                    Text("桌面歌词背景透明度")
+                }
+                    .accessibilityValue("\(Int((listening.value.desktopTransparency * 100).rounded()))%")
+                Text("\(Int((listening.value.desktopTransparency * 100).rounded()))%")
+                    .monospacedDigit().frame(width: 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+            HStack {
+                Slider(value: Binding(get: { listening.value.desktopFontSize },
+                                      set: { listening.value.desktopFontSize = $0.rounded() }),
+                       in: ListeningPreferences.fontSizes) {
+                    Text("桌面歌词字号")
+                }
+                    .accessibilityValue("\(Int(listening.value.desktopFontSize)) 磅")
+                Text("\(Int(listening.value.desktopFontSize)) 磅")
+                    .monospacedDigit().frame(width: 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
         Section {
             VStack(spacing: CGFloat(style.spacing)) {
                 LyricLineLabel(text: "上一行歌词", style: style, current: false)

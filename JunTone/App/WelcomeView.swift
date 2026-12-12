@@ -81,13 +81,6 @@ struct WelcomeView: View {
         return activeSearch.results.filter { (selectedSource == nil || $0.sourceID == selectedSource) && (matches?.contains($0.id) ?? true) }
     }
     private var unavailableCount: Int { library.folders.filter { !$0.state.canPlay }.count }
-    private var lyricsRequest: LyricsRequest? {
-        guard let track = playback.selectedTrack else { return nil }
-        let tags = library.library.metadata[track.id] ?? TrackMetadata()
-        return LyricsRequest(track: track, title: tags.displayTitle(for: track), artist: tags.artist,
-                             musicBookmark: track.sourceID.flatMap { library.playbackBookmarks[$0] })
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             NavigationSplitView(columnVisibility: Binding(
@@ -135,7 +128,16 @@ struct WelcomeView: View {
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity, alignment: .top)
         .modifier(LayoutChooser(model: workspace.layout))
-        .background(MainWindowFrameObserver().frame(width: 0, height: 0))
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("迷你播放器", systemImage: "rectangle.on.rectangle") { workspace.listening.showMini() }
+                    .help("切换到迷你播放器")
+            }
+        }
+        .background(MainWindowFrameObserver(attached: workspace.listening.attachMainWindow).frame(width: 0, height: 0))
+        .onAppear {
+            workspace.listening.start(openLibrary: { [openWindow] in openWindow(id: "main") })
+        }
         .task {
             library.restoreIfNeeded()
             workspace.playlists.restoreIfNeeded()
@@ -201,10 +203,6 @@ struct WelcomeView: View {
             Text("原文件不会删除，更新曲库后也不会重新加入。可在“已排除的歌曲”中恢复。")
         }
         .onChange(of: playback.errorMessage) { if playback.errorMessage != nil { library.checkAvailability() } }
-        .onChange(of: lyricsRequest) { if workspace.isLyricsVisible { workspace.lyrics.configure(lyricsRequest) } }
-        .onChange(of: workspace.isLyricsVisible) {
-            if workspace.isLyricsVisible { workspace.lyrics.configure(lyricsRequest) }
-        }
         .onExitCommand { workspace.layout.setPanel(nil) }
     }
 
