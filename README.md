@@ -8,7 +8,11 @@ JunTone 是面向 macOS 的本地音乐播放器与可定制音乐工作台。�
 
 **当前自用版为 `0.4.0`（构建号 `57`，Git 标签 `v0.4`）。** 本版加入输出设备选择、音源与输出规格、系统播放控制、自动音量平衡和十段均衡器。点击底栏音量图标即可选择设备、打开音频设置或调整均衡器。
 
-已在 Apple Silicon / macOS 27.2.1 通过[集中验收](docs/VALIDATION.md#v04-第四批集中验收)。macOS 26 实测延期。 [发布说明](docs/RELEASE_NOTES.md#juntone-v04-自用版) · [性能记录](docs/PERFORMANCE.md#v04-集中验收) · [功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md)
+**v0.5 开发预览（构建号 `58`）**加入迷你播放器、菜单栏歌词和桌面歌词。点主窗口右上角的迷你播放器按钮，或从「窗口」菜单进入。小窗可以置顶，在底部拖动进度，点右侧音量图标打开浮层。右击音量图标可选择滑块方向。
+
+点击 macOS 顶部菜单栏的钧天音符，可播放、暂停、切歌、打开播放器窗口，也可独立开关菜单栏歌词和桌面歌词。在「设置 → 歌词」里调整桌面歌词的背景透明度和字号。桌面歌词可以拖动，右上角的锁可固定位置。两个歌词开关默认关闭。
+
+v0.4 已在 Apple Silicon / macOS 27.2.1 通过[集中验收](docs/VALIDATION.md#v04-第四批集中验收)。macOS 26 实测延期。 [v0.5 第一批验收](docs/VALIDATION.md#v05-第一批轻量播放) · [发布说明](docs/RELEASE_NOTES.md#juntone-v04-自用版) · [功能清单](docs/FEATURES.md) · [路线图](docs/ROADMAP.md)
 
 应用图标已采用[暂定尖旗 J 形音符设计](Design/AppIcon/README.md)，透明母图与 16–1024 像素 AppIcon 资源已接入 Debug / Release；正常应用与 Finder 显示已核对，刷新应用注册并重开后，用户确认 Dock 已显示新图标。完整浅深色矩阵仍待验证。
 
