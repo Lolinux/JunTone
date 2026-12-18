@@ -17,10 +17,10 @@ struct CompactTransport: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            control("上一首", symbol: "backward.end.fill", action: .previous)
+            control("上一首", symbol: "backward.end.fill", action: .previous, enabled: playback.canPlayPrevious)
             let playing = playback.snapshot.state == .playing
-            let enabled = SystemPlaybackAction.toggle.isAvailable(on: playback)
-            Button { SystemPlaybackAction.toggle.perform(on: playback) } label: {
+            let enabled = !playback.queue.tracks.isEmpty
+            Button { playback.togglePlayback() } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 36, height: 36)
@@ -32,29 +32,55 @@ struct CompactTransport: View {
             .opacity(enabled ? 1 : 0.45)
             .accessibilityLabel(playing ? "暂停" : "播放")
             .help(playing ? "暂停" : "播放")
-            control("下一首", symbol: "forward.end.fill", action: .next)
+            control("下一首", symbol: "forward.end.fill", action: .next, enabled: playback.canPlayNext)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("播放控制")
     }
 
-    private func control(_ name: String, symbol: String, action: SystemPlaybackAction) -> some View {
+    private func control(_ name: String, symbol: String, action: SystemPlaybackAction, enabled: Bool) -> some View {
         Button { action.perform(on: playback) } label: {
             Image(systemName: symbol).frame(width: 30, height: 32)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .disabled(!action.isAvailable(on: playback))
+        .disabled(!enabled)
         .accessibilityLabel(name).help(name)
+    }
+}
+
+struct MiniWindowActions: View {
+    let preferences: ListeningPreferencesModel
+    let appearance: AppearanceModel
+    let openLibrary: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button {
+                preferences.value.miniPinned.toggle()
+            } label: {
+                Image(systemName: preferences.value.miniPinned ? "pin.fill" : "pin")
+                    .foregroundStyle(preferences.value.miniPinned ? Color.accentColor : .primary)
+                    .frame(width: 26, height: 24)
+            }
+            .help(preferences.value.miniPinned ? "取消置顶" : "窗口置顶")
+            .accessibilityLabel("窗口置顶")
+            .accessibilityValue(preferences.value.miniPinned ? "已开启" : "已关闭")
+            Button(action: openLibrary) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 26, height: 24)
+            }
+            .help("返回音乐库").accessibilityLabel("返回音乐库")
+        }
+        .buttonStyle(.borderless)
+        .padding(.trailing, 7)
+        .workspaceAppearance(appearance.value)
     }
 }
 
 struct MiniPlayerView: View {
     let playback: PlaybackModel
     let library: MusicLibraryModel
-    let preferences: ListeningPreferencesModel
     let appearance: AppearanceModel
-    let openLibrary: () -> Void
     let registerVolumeAnchor: (NSView) -> Void
     let toggleVolume: () -> Void
     @State private var scrubbing = false
@@ -64,28 +90,6 @@ struct MiniPlayerView: View {
     var body: some View {
         let track = ListeningTrack(playback: playback, library: library)
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Spacer()
-                Button {
-                    preferences.value.miniPinned.toggle()
-                } label: {
-                    Image(systemName: preferences.value.miniPinned ? "pin.fill" : "pin")
-                        .foregroundStyle(preferences.value.miniPinned ? Color.accentColor : .primary)
-                        .frame(width: 26, height: 26)
-                }
-                .help(preferences.value.miniPinned ? "取消置顶" : "窗口置顶")
-                .accessibilityLabel("窗口置顶")
-                .accessibilityValue(preferences.value.miniPinned ? "已开启" : "已关闭")
-                Button(action: openLibrary) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 26, height: 26)
-                }
-                .help("返回音乐库").accessibilityLabel("返回音乐库")
-            }
-            .buttonStyle(.borderless)
-            .overlay {
-                Text("迷你播放器").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
             HStack(spacing: 10) {
                 AlbumArtwork(data: track.tags.artwork, size: 48)
                 VStack(alignment: .leading, spacing: 3) {
@@ -96,34 +100,25 @@ struct MiniPlayerView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(track.title)
-                CompactTransport(playback: playback)
+                HStack(spacing: 5) {
+                    CompactTransport(playback: playback)
+                    Button(action: toggleVolume) {
+                        Image(systemName: playback.volume.symbol)
+                            .font(.system(size: 15)).frame(width: 30, height: 28)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("音量")
+                    .accessibilityValue("\(playback.volume.percent)%")
+                    .background { MiniVolumeAnchor(register: registerVolumeAnchor).allowsHitTesting(false) }
+                }
             }
             HStack(spacing: 8) {
                 Text(PlaybackControls.time(displayedPosition)).frame(minWidth: 28, alignment: .leading)
                 Slider(value: Binding(get: { displayedPosition }, set: adjustPosition),
                        in: 0...max(1, playback.snapshot.duration), onEditingChanged: editProgress)
-                    .disabled(!playback.canSeek).accessibilityLabel("播放进度")
+                    .disabled(!playback.canShowProgress).accessibilityLabel("播放进度")
                     .accessibilityValue(PlaybackControls.time(displayedPosition))
                 Text(PlaybackControls.time(playback.snapshot.duration)).frame(minWidth: 28, alignment: .trailing)
-                Button(action: toggleVolume) {
-                    Image(systemName: playback.volume.symbol)
-                        .font(.system(size: 15)).frame(width: 30, height: 28)
-                }
-                .buttonStyle(.borderless)
-                .contextMenu {
-                    Picker("音量滑块方向", selection: Binding(
-                        get: { preferences.value.volumeLayout },
-                        set: { preferences.value.volumeLayout = $0 }
-                    )) {
-                        ForEach(ListeningPreferences.VolumeLayout.allCases) { layout in
-                            Text(layout.title).tag(layout)
-                        }
-                    }
-                }
-                .accessibilityLabel("音量")
-                .accessibilityValue("\(playback.volume.percent)%")
-                .help("音量")
-                .background { MiniVolumeAnchor(register: registerVolumeAnchor).allowsHitTesting(false) }
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             if let message = playback.errorMessage {
@@ -135,7 +130,7 @@ struct MiniPlayerView: View {
         .frame(minWidth: 350)
         .workspaceAppearance(appearance.value)
         .onChange(of: playback.selectedTrack?.id) { scrubbing = false; scrubTrack = nil }
-        .onChange(of: playback.canSeek) { if !playback.canSeek { scrubbing = false; scrubTrack = nil } }
+        .onChange(of: playback.canShowProgress) { if !playback.canShowProgress { scrubbing = false; scrubTrack = nil } }
     }
 
     private var displayedPosition: Double {
@@ -161,30 +156,48 @@ struct MiniPlayerView: View {
 
 struct MiniVolumePopover: View {
     let playback: PlaybackModel
-    let preferences: ListeningPreferencesModel
 
-    private var slider: some View {
-        Slider(value: Binding(get: { playback.volume.sliderValue },
-                              set: { playback.setVolume(($0 * 100).rounded() / 100) }), in: 0...1)
-            .labelsHidden().accessibilityLabel("音量调节")
-            .accessibilityValue("\(playback.volume.percent)%")
-    }
     var body: some View {
-        let vertical = preferences.value.volumeLayout == .vertical
-        let value = Text("\(playback.volume.percent)%").monospacedDigit()
-        Group {
-            if vertical {
-                VStack(spacing: 8) {
-                    Text("音量")
-                    slider.frame(width: 96).rotationEffect(.degrees(-90))
-                        .frame(width: 24, height: 96)
-                    value
-                }
-            } else {
-                HStack(spacing: 10) { Text("音量"); slider.frame(width: 112); value }
-            }
+        VStack(spacing: 6) {
+            MiniVolumeSlider(level: playback.volume.sliderValue, change: playback.setVolume)
+                .frame(width: 27, height: 78)
+            Text("\(playback.volume.percent)%").monospacedDigit().fixedSize()
+                .accessibilityHidden(true)
         }
-        .font(.caption).padding(10)
+        .font(.caption).padding(8)
+    }
+}
+
+private struct MiniVolumeSlider: NSViewRepresentable {
+    let level: Double
+    let change: (Double) -> Void
+
+    final class Slider: NSSlider {
+        var change: ((Double) -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        @objc func adjust() { change?((doubleValue * 100).rounded() / 100) }
+    }
+
+    func makeNSView(context: Context) -> Slider {
+        let slider = Slider(frame: NSRect(x: 0, y: 0, width: 27, height: 78))
+        slider.isVertical = true
+        slider.isContinuous = true
+        slider.minValue = 0
+        slider.maxValue = 1
+        slider.target = slider
+        slider.action = #selector(Slider.adjust)
+        slider.setAccessibilityLabel("音量调节")
+        return slider
+    }
+
+    func updateNSView(_ slider: Slider, context: Context) {
+        slider.change = change
+        if (slider.doubleValue * 100).rounded() != (level * 100).rounded() {
+            slider.doubleValue = level
+        }
+        slider.setAccessibilityValueDescription("\(Int((level * 100).rounded()))%")
     }
 }
 

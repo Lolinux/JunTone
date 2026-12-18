@@ -15,6 +15,48 @@ final class LocalLyricsServiceTests: XCTestCase {
     private func request(_ access: MultiFolderAccess, root: URL, path: String = "song.flac", source: String = "primary", artist: String? = nil) throws -> LyricsRequest {
         LyricsRequest(track: LibraryTrack(relativePath: path, sourceID: source), title: "song", artist: artist, musicBookmark: try access.createBookmark(for: root))
     }
+
+    func testOnlineCopySurvivesRestartAndRestoresPriorEditWithoutRemovingExport() async throws {
+        let root = try directory(), access = MultiFolderAccess()
+        let store = LyricsSettingsStore(url: root.appending(path: "settings.json"))
+        let managed = root.appending(path: "online")
+        let local = root.appending(path: "song.lrc")
+        try write("原版", to: local)
+        let song = try request(access, root: root)
+        let service = LocalLyricsService(store: store, access: access, onlineDirectory: managed)
+        try await service.perform(.saveEdit(song.track.id, edited("先前编辑"), root.appending(path: "edited.lrc")))
+        let downloaded = Data("[00:01.00]下载的歌词".utf8)
+        try await service.perform(.saveOnline(song.track.id, downloaded))
+
+        let reopened = LocalLyricsService(store: store, access: access, onlineDirectory: managed)
+        var result = try await reopened.load(song)
+        XCTAssertTrue(result.hasOnline)
+        XCTAssertEqual(result.document?.lines.first?.text, "下载的歌词")
+        try await reopened.perform(.restoreOriginal(song.track.id))
+        result = try await LocalLyricsService(store: store, access: access, onlineDirectory: managed).load(song)
+        XCTAssertFalse(result.hasOnline)
+        XCTAssertTrue(result.hasSavedOnline)
+        XCTAssertTrue(result.hasEdit)
+        XCTAssertEqual(result.document?.lines.first?.text, "先前编辑")
+
+        let export = root.appending(path: "download.lrc")
+        try await reopened.perform(.exportOnline(song.track.id, export))
+        XCTAssertEqual(try Data(contentsOf: export), downloaded)
+        do { try await reopened.perform(.exportOnline(song.track.id, local)); XCTFail("Overwrote original lyrics") }
+        catch LyricEditError.existing {}
+        XCTAssertEqual(try Data(contentsOf: local), Data("原版".utf8))
+        XCTAssertEqual(access.starts, access.stops)
+    }
+
+    func testFailedOnlineAssociationCleansUpTheNewCopy() async throws {
+        let root = try directory()
+        let service = LocalLyricsService(store: FailingLyricsStore(), onlineDirectory: root)
+        do {
+            try await service.perform(.saveOnline("track", Data("[00:03.00]测试歌词".utf8)))
+            XCTFail("The settings write should fail")
+        } catch CocoaError.fileWriteOutOfSpace {}
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
     func testPrecedenceManualSidecarFolderAndRestartPersistence() async throws {
         let root = try directory(), central = try directory(), manual = try directory().appending(path: "chosen.lrc")
         let store = LyricsSettingsStore(url: try directory().appending(path: "Lyrics.json"))

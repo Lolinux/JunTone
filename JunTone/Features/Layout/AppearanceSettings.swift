@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct AppearanceSettings: View {
@@ -6,6 +7,8 @@ struct AppearanceSettings: View {
     let playback: PlaybackModel
     let equalizer: EqualizerModel
     @Bindable var listening: ListeningPreferencesModel
+    let onlineLyrics: OnlineLyricsSettings
+    let recordings: RecordingSettings
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,12 +17,16 @@ struct AppearanceSettings: View {
                 Text("歌词").tag(AppearanceModel.Page.lyrics)
                 Text("音频").tag(AppearanceModel.Page.audio)
                 Text("均衡器").tag(AppearanceModel.Page.equalizer)
+                Text("在线服务").tag(AppearanceModel.Page.online)
             }
-            .labelsHidden().pickerStyle(.segmented).frame(width: 340).padding(.vertical, 18)
+            .labelsHidden().pickerStyle(.segmented).frame(width: 426).padding(.vertical, 18)
             Form {
                 switch model.page {
                 case .interface: interfaceSection
                 case .lyrics: lyricsSection
+                case .online:
+                    Section("歌曲资料与封面") { RecordingSourceSettings(settings: recordings) }
+                    Section("在线歌词") { OnlineLyricsSourceSettings(settings: onlineLyrics) }
                 case .audio: OutputSettings(output: output, playback: playback)
                 case .equalizer: EqualizerSettings(model: equalizer, sampleRate: playback.snapshot.sourceInfo?.sampleRate)
                 }
@@ -27,7 +34,10 @@ struct AppearanceSettings: View {
             Divider()
             HStack {
                 Button("恢复默认") {
-                    if model.page == .equalizer { equalizer.reset() }
+                    if model.page == .online {
+                        recordings.value = RecordingPreferences()
+                        onlineLyrics.value = OnlineLyricsPreferences()
+                    } else if model.page == .equalizer { equalizer.reset() }
                     else if model.page == .audio {
                         playback.replayGain?.select(.off)
                         if output.uid != nil { output.select(nil) }
@@ -38,20 +48,28 @@ struct AppearanceSettings: View {
                 }
                     .disabled(isDefault)
                 Spacer()
-                Text("更改自动保存").foregroundStyle(.secondary).font(.caption)
+                Text(model.page == .online ? "修改地址后请点「保存地址」" : "更改自动保存").foregroundStyle(.secondary).font(.caption)
             }.padding(16)
         }
         .frame(width: model.page == .equalizer ? 550 : 500, height: model.page == .interface ? 490 : 658)
         .navigationTitle("设置")
         .preferredColorScheme(model.value.theme.colorScheme)
+        .onChange(of: listening.value.desktopBackground) { previous, _ in
+            if previous == .custom { closeDesktopColorPanel() }
+        }
     }
 
     private var isDefault: Bool {
         switch model.page {
+        case .online: recordings.value == RecordingPreferences() && onlineLyrics.value == OnlineLyricsPreferences()
         case .interface: model.value.theme == .system && model.value.interface == InterfaceStyle()
         case .lyrics: model.value.lyrics == LyricStyle()
             && listening.value.desktopTransparency == ListeningPreferences().desktopTransparency
             && listening.value.desktopFontSize == ListeningPreferences().desktopFontSize
+            && listening.value.desktopWidth == ListeningPreferences().desktopWidth
+            && listening.value.desktopLineMode == .single
+            && listening.value.desktopBackground == .graphite
+            && listening.value.desktopCustomTint == ListeningPreferences.defaultDesktopTint
         case .equalizer: equalizer.state == EqualizerState() && equalizer.selected == EqualizerPreset.builtIns.first
         case .audio: output.isChanging || (output.uid == nil && (playback.replayGain?.mode ?? .off) == .off)
         }
@@ -62,12 +80,20 @@ struct AppearanceSettings: View {
         Section("歌词显示位置") {
             Toggle("菜单栏歌词", isOn: $listening.value.menuLyrics)
             Toggle("桌面歌词", isOn: $listening.value.desktopLyrics)
+        }
+        Section("桌面歌词样式") {
+            Picker("行数", selection: $listening.value.desktopLineMode) {
+                Text("单行").tag(ListeningPreferences.DesktopLineMode.single)
+                Text("双行").tag(ListeningPreferences.DesktopLineMode.double)
+            }.pickerStyle(.segmented)
             HStack {
-                Slider(value: $listening.value.desktopTransparency, in: 0...1) {
-                    Text("桌面歌词背景透明度")
+                Slider(value: Binding(get: { listening.value.desktopWidth },
+                                      set: { listening.value.desktopWidth = ($0 / 10).rounded() * 10 }),
+                       in: ListeningPreferences.desktopWidths) {
+                    Text("窗口宽度")
                 }
-                    .accessibilityValue("\(Int((listening.value.desktopTransparency * 100).rounded()))%")
-                Text("\(Int((listening.value.desktopTransparency * 100).rounded()))%")
+                .accessibilityValue("\(Int(listening.value.desktopWidth)) 点")
+                Text("\(Int(listening.value.desktopWidth)) 点")
                     .monospacedDigit().frame(width: 44, alignment: .trailing)
                     .accessibilityHidden(true)
             }
@@ -75,13 +101,32 @@ struct AppearanceSettings: View {
                 Slider(value: Binding(get: { listening.value.desktopFontSize },
                                       set: { listening.value.desktopFontSize = $0.rounded() }),
                        in: ListeningPreferences.fontSizes) {
-                    Text("桌面歌词字号")
+                    Text("字号")
                 }
                     .accessibilityValue("\(Int(listening.value.desktopFontSize)) 磅")
                 Text("\(Int(listening.value.desktopFontSize)) 磅")
                     .monospacedDigit().frame(width: 44, alignment: .trailing)
                     .accessibilityHidden(true)
             }
+            Picker("背景颜色", selection: $listening.value.desktopBackground) {
+                ForEach(DesktopLyricBackground.allCases, id: \.self) { background in
+                    Text(background.title).tag(background)
+                }
+            }
+            if listening.value.desktopBackground == .custom {
+                ColorPicker("自定颜色", selection: desktopCustomColor, supportsOpacity: false)
+                    .onDisappear(perform: closeDesktopColorPanel)
+            }
+            HStack {
+                Slider(value: $listening.value.desktopTransparency, in: 0...1) {
+                    Text("背景透明度")
+                }
+                    .accessibilityValue("\(Int((listening.value.desktopTransparency * 100).rounded()))%")
+                Text("\(Int((listening.value.desktopTransparency * 100).rounded()))%")
+                    .monospacedDigit().frame(width: 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+            .disabled(listening.value.desktopBackground == .clear)
         }
         Section {
             VStack(spacing: CGFloat(style.spacing)) {
@@ -116,6 +161,24 @@ struct AppearanceSettings: View {
             }
             Toggle("隐藏空行", isOn: $model.value.lyrics.hideBlanks)
         }
+    }
+
+    private var desktopCustomColor: Binding<Color> {
+        Binding(get: { listening.value.desktopCustomTint.color }, set: { color in
+            guard model.page == .lyrics, listening.value.desktopBackground == .custom,
+                  let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+            func byte(_ component: CGFloat) -> UInt8 {
+                UInt8((min(1, max(0, component)) * 255).rounded())
+            }
+            listening.value.desktopCustomTint = DesktopLyricTint(red: byte(rgb.redComponent),
+                                                                  green: byte(rgb.greenComponent),
+                                                                  blue: byte(rgb.blueComponent))
+        })
+    }
+
+    private func closeDesktopColorPanel() {
+        guard NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible else { return }
+        NSColorPanel.shared.close()
     }
 
     private func measurement(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {

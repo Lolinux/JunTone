@@ -25,7 +25,7 @@ enum LibraryIndexError: LocalizedError, Equatable {
 
 /// Connections and statements remain local to synchronous actor operations.
 actor SQLiteLibraryIndex: LibraryIndexStoring {
-    private static let currentSchemaVersion: Int32 = 11
+    private static let currentSchemaVersion: Int32 = 12
     let fileURL: URL
     let sourceID: String
     private let sourceLocation: String
@@ -247,7 +247,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         result.folders.append(MusicFolder(id: id, name: name, bookmark: bookmark, revision: revision, location: location, volumeID: text(row,5), state: state, trackCount: Int(sqlite3_column_int64(row,7))))
                     }
                 }
-                try statement("SELECT t.relative_path,t.source_id,t.title,t.artist,t.album,t.artwork,t.warning,t.album_artist,t.disc_number,t.track_number,t.album_tags_pending,t.cue FROM tracks t JOIN library_root r ON t.source_id=r.id ORDER BY r.position,r.id,t.position", database) { row in
+                try statement("SELECT t.relative_path,t.source_id,t.title,t.artist,t.album,t.artwork,t.warning,t.album_artist,t.disc_number,t.track_number,t.album_tags_pending,t.cue,s.album,s.year,s.artwork,s.source_id FROM tracks t JOIN library_root r ON t.source_id=r.id LEFT JOIN song_supplements s ON s.source_id=t.source_id AND s.relative_path=t.relative_path ORDER BY r.position,r.id,t.position", database) { row in
                     while true {
                         try Task.checkCancellation()
                         let status = sqlite3_step(row)
@@ -255,7 +255,13 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                         guard status == SQLITE_ROW, let path = text(row,0), validPath(path), let source = text(row,1) else { throw LibraryIndexError.invalidRecord }
                         let track = try indexedTrack(path, source: source, cue: blob(row, 11))
                         result.tracks.append(track)
-                        result.metadata[track.id] = trackMetadata(row, startingAt: 2, albumFields: 7)
+                        let raw = trackMetadata(row, startingAt: 2, albumFields: 7)
+                        if sqlite3_column_type(row, 15) == SQLITE_NULL {
+                            result.metadata[track.id] = raw
+                        } else {
+                            let extra = SongSupplement(album: text(row, 12), year: positiveInteger(row, 13), artwork: blob(row, 14))
+                            result.metadata[track.id] = extra.applying(to: raw)
+                        }
                         if sqlite3_column_int(row, 10) != 0 { result.pendingAlbumTagCount += 1 }
                     }
                 }
@@ -288,12 +294,13 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
                 guard tokens.joined(separator: "|") == revision else { return [] }
                 return try statement("""
                     SELECT t.relative_path, t.source_id, t.cue FROM tracks t JOIN library_root r ON t.source_id=r.id
+                    LEFT JOIN song_supplements s ON s.source_id=t.source_id AND s.relative_path=t.relative_path
                     WHERE (instr(lower(display_title), lower(?1)) > 0
                         OR instr(lower(coalesce(artist, '未知艺术家')), lower(?1)) > 0
-                        OR instr(lower(coalesce(album, '')), lower(?1)) > 0
+                        OR instr(lower(coalesce(s.album, t.album, '')), lower(?1)) > 0
                         OR (?2 <> '' AND (instr(title_pinyin, ?2) > 0 OR instr(title_initials, ?2) > 0
                             OR instr(artist_pinyin, ?2) > 0 OR instr(artist_initials, ?2) > 0
-                            OR instr(album_pinyin, ?2) > 0 OR instr(album_initials, ?2) > 0)))
+                            OR instr(coalesce(s.pinyin,t.album_pinyin), ?2) > 0 OR instr(coalesce(s.initials,t.album_initials), ?2) > 0)))
                     AND EXISTS(SELECT 1 FROM excluded_tracks e WHERE e.source_id=t.source_id AND e.relative_path=t.relative_path)=?3
                     ORDER BY r.position, r.id, t.position
                     """, database) { row in
@@ -446,6 +453,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         if version < 8 { try migrateAlbumSearchKeys(database) }
         if version < 9 { try migratePlaylistPaths(database) }
         if version < 10 { try createHistoryTable(database) }
+        if version < 12 { try createSongSupplements(database) }
         if version < 11 { try execute("ALTER TABLE tracks ADD COLUMN cue BLOB", database) }
         try Task.checkCancellation()
         try execute("PRAGMA user_version=\(Self.currentSchemaVersion)", database)
@@ -485,7 +493,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         }
     }
 
-    private func trackMetadata(_ row: OpaquePointer, startingAt column: Int32, albumFields: Int32) -> TrackMetadata {
+    func trackMetadata(_ row: OpaquePointer, startingAt column: Int32, albumFields: Int32) -> TrackMetadata {
         TrackMetadata(title: text(row, column), artist: text(row, column + 1), album: text(row, column + 2),
                       artwork: blob(row, column + 3), hasReadWarning: sqlite3_column_int(row, column + 4) != 0,
                       albumArtist: text(row, albumFields), discNumber: positiveInteger(row, albumFields + 1),
@@ -498,7 +506,7 @@ actor SQLiteLibraryIndex: LibraryIndexStoring {
         return value > 0 ? Int(exactly: value) : nil
     }
 
-    private func bindNumber(_ value: Int?, to column: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
+    func bindNumber(_ value: Int?, to column: Int32, _ row: OpaquePointer, _ database: OpaquePointer) throws {
         if let value { try check(sqlite3_bind_int64(row, column, Int64(value)), database) }
         else { try check(sqlite3_bind_null(row, column), database) }
     }

@@ -13,9 +13,11 @@ struct TrackMetadata: Equatable, Sendable {
     let albumArtist: String?
     let discNumber: Int?
     let trackNumber: Int?
+    let supplement: SongSupplement?
 
     init(title: String? = nil, artist: String? = nil, album: String? = nil, artwork: Data? = nil, hasReadWarning: Bool = false,
-         albumArtist: String? = nil, discNumber: Int? = nil, trackNumber: Int? = nil) {
+         albumArtist: String? = nil, discNumber: Int? = nil, trackNumber: Int? = nil, supplement: SongSupplement? = nil) {
+        self.supplement = supplement
         self.title = Self.cleaned(title)
         self.artist = Self.cleaned(artist)
         self.album = Self.cleaned(album)

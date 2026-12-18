@@ -25,10 +25,10 @@ final class PlaybackModel {
     private(set) var isLoading = false
     private(set) var isCommandRunning = false
     private(set) var errorMessage: String?
-    var canSeek: Bool {
-        !isLoading && !isCommandRunning && snapshot.duration > 0 &&
-        [.playing, .paused, .ended].contains(snapshot.state)
+    var canShowProgress: Bool {
+        snapshot.duration > 0 && (isLoading || [.playing, .paused, .ended].contains(snapshot.state))
     }
+    var canSeek: Bool { !isLoading && !isCommandRunning && canShowProgress }
 
     @ObservationIgnored var replayGain: ReplayGainModel?
     @ObservationIgnored var sessionChanged: (@MainActor () -> Void)?

@@ -136,7 +136,11 @@ struct WelcomeView: View {
         }
         .background(MainWindowFrameObserver(attached: workspace.listening.attachMainWindow).frame(width: 0, height: 0))
         .onAppear {
-            workspace.listening.start(openLibrary: { [openWindow] in openWindow(id: "main") })
+            workspace.listening.start(openLibrary: { [openWindow] in openWindow(id: "main") },
+                                      openLyricsSettings: { [openSettings, weak appearance = workspace.appearance] in
+                appearance?.page = .lyrics
+                openSettings()
+            })
         }
         .task {
             library.restoreIfNeeded()
@@ -157,7 +161,7 @@ struct WelcomeView: View {
         .onChange(of: workspace.playlists.playlists) {
             if case let .playlist(id) = destination, workspace.playlists.playlist(id) == nil { destination = .library }
         }
-        .sheet(item: Bindable(workspace).songInformation) { SongInformationPanel(info: $0, bookmarks: library.playbackBookmarks) }
+        .sheet(item: Bindable(workspace).songInformation) { SongInformationPanel(info: $0, workspace: workspace) }
         .sheet(item: $playlistEditor) { editor in
             PlaylistNameSheet(title: editor.playlist == nil ? "新建播放列表" : "重命名播放列表", initialName: editor.playlist?.name ?? suggestedPlaylistName,
                               existingNames: workspace.playlists.playlists.filter { $0.id != editor.playlist?.id }.map(\.name)) { name in

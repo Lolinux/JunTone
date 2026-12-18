@@ -47,6 +47,23 @@ final class MusicLibraryModel: LibraryImportPresenting {
     func cancel() { guard canCancel else { return }; activity?.state = .cancelling; task?.cancel() }
     func dismissActivity() { guard !isWorking else { return }; activity = nil; errorMessage = nil }
 
+    func saveSupplement(_ value: SongSupplement?, for track: LibraryTrack, revision expected: String,
+                        index: SQLiteLibraryIndex) async throws {
+        guard !isWorking, let position = folders.firstIndex(where: { $0.id == track.sourceID }),
+              folders[position].revision == expected else { throw LibraryIndexError.staleIndex }
+        isWorking = true
+        defer {
+            isWorking = false
+            if pendingAvailabilityCheck { pendingAvailabilityCheck = false; checkAvailability() }
+        }
+        let (next, updated) = try await index.saveSupplement(value, track: track, revision: expected)
+        var snapshot = library
+        snapshot.metadata[track.id] = updated
+        snapshot.folders[position].revision = next
+        library = snapshot
+        revision &+= 1
+    }
+
     private func publish(_ snapshot: MusicLibrarySnapshot) {
         // Source revisions cover indexed metadata; compare small identity/state
         // fields before assigning the observable snapshot (which includes artwork).

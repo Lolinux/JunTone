@@ -30,13 +30,34 @@ struct LyricsDocument: Equatable, Sendable {
     var isTimed: Bool { lines.first?.time != nil }
 
     func activeIndex(at time: TimeInterval) -> Int? {
+        activeIndex(at: time, in: lines)
+    }
+
+    /// Menu bar lyrics hold the last readable line through timestamped blanks.
+    func menuBarLine(at time: TimeInterval) -> String? {
+        guard isTimed else { return compact.first?.text }
+        guard let index = activeIndex(at: time, in: compact) else { return nil }
+        return compact[index].text
+    }
+
+    func desktopLines(at time: TimeInterval) -> (current: String, next: String) {
+        let active = isTimed ? activeIndex(at: time, in: compact) : compact.indices.first
+        guard let active else { return ("", "") }
+        func caption(at index: Int) -> String {
+            guard compact.indices.contains(index) else { return "" }
+            return compact[index].text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        }
+        return (caption(at: active), caption(at: active + 1))
+    }
+
+    private func activeIndex(at time: TimeInterval, in timeline: [LyricLine]) -> Int? {
         guard isTimed, time.isFinite, time >= 0 else { return nil }
         // A seek rounds down to an audio frame. Compare at LRC precision on both sides.
         let milliseconds = (time * 1000).rounded()
-        var lower = 0, upper = lines.count
+        var lower = 0, upper = timeline.count
         while lower < upper {
             let middle = (lower + upper) / 2
-            if (lines[middle].time! * 1000).rounded() <= milliseconds { lower = middle + 1 } else { upper = middle }
+            if (timeline[middle].time! * 1000).rounded() <= milliseconds { lower = middle + 1 } else { upper = middle }
         }
         return lower == 0 ? nil : lower - 1
     }

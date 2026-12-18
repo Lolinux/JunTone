@@ -28,6 +28,10 @@ final class LyricsModel {
         try await service.perform(.saveEdit(trackID, export, url))
         if request?.track.id == trackID { run(nil) }
     }
+    func saveOnline(_ match: OnlineLyricMatch, for trackID: String) async throws {
+        try await service.perform(.saveOnline(trackID, match.lrc))
+        if request?.track.id == trackID { run(nil) }
+    }
     func reportImportError() { result.error = "无法打开所选位置，请重试。" }
     private func run(_ action: LyricsAction?) {
         operation?.cancel()

@@ -7,16 +7,6 @@ struct LyricLineLabel: View {
     let current: Bool
     @Environment(\.colorScheme) private var scheme
 
-    private var color: Color {
-        guard current else { return .secondary }
-        switch style.highlight {
-        case .accent: return .accentColor
-        case .primary: return .primary
-        case .orange: return scheme == .dark ? .orange : Color(red: 0.72, green: 0.29, blue: 0.02)
-        case .teal: return scheme == .dark ? .mint : Color(red: 0, green: 0.42, blue: 0.39)
-        }
-    }
-
     private var font: Font {
         let size = CGFloat(style.size)
         let weight: Font.Weight = switch style.weight {
@@ -44,7 +34,7 @@ struct LyricLineLabel: View {
         case .trailing: (.trailing, .trailing)
         }
         Text(verbatim: text.isEmpty ? " " : text)
-            .font(font).foregroundStyle(color)
+            .font(font).foregroundStyle(current ? style.highlight.color(in: scheme) : .secondary)
             .lineSpacing(CGFloat(style.spacing) / 3)
             .multilineTextAlignment(alignment)
             .fixedSize(horizontal: false, vertical: true)

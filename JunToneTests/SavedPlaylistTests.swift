@@ -179,7 +179,7 @@ final class SavedPlaylistTests: XCTestCase {
         XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &row, nil), SQLITE_OK)
         defer { sqlite3_finalize(row) }
         XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(row, 0), 11)
+        XCTAssertEqual(sqlite3_column_int(row, 0), 12)
     }
 
     func testFailedMigrationRollsBackBothNewSchemaAndOldLibrary() async throws {

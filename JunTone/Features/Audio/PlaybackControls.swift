@@ -16,7 +16,7 @@ struct PlaybackControls: View {
     @State private var scrubPosition: TimeInterval = 0
 
     private var playLabel: String { model.snapshot.state == .playing ? "暂停" : "播放" }
-    private var canTogglePlayback: Bool { !model.queue.tracks.isEmpty && !model.isLoading && !model.isCommandRunning }
+    private var hasPlaySelection: Bool { !model.queue.tracks.isEmpty }
     private var position: TimeInterval { isScrubbing ? scrubPosition : model.snapshot.position }
 
     var body: some View {
@@ -60,7 +60,7 @@ struct PlaybackControls: View {
                         else { isScrubbing = false; model.seek(to: scrubPosition) }
                     }
                 )
-                .disabled(!model.canSeek)
+                .disabled(!model.canShowProgress)
                 .accessibilityLabel("播放进度")
                 .accessibilityValue(Self.time(position))
                 Text(Self.time(model.snapshot.duration))
@@ -128,7 +128,7 @@ struct PlaybackControls: View {
 
     private var transportControls: some View {
         HStack(spacing: 12) {
-            iconButton("后退 10 秒", symbol: "gobackward.10", enabled: model.canSeek) {
+            iconButton("后退 10 秒", symbol: "gobackward.10", enabled: model.canShowProgress) {
                 model.seek(to: model.snapshot.position - 10)
             }
             iconButton("上一首", symbol: "backward.end.fill", enabled: model.canPlayPrevious) { model.previous() }
@@ -141,11 +141,11 @@ struct PlaybackControls: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(!canTogglePlayback)
-            .opacity(canTogglePlayback ? 1 : 0.4)
+            .disabled(!hasPlaySelection)
+            .opacity(hasPlaySelection ? 1 : 0.4)
             .help(playLabel).accessibilityLabel(playLabel)
             iconButton("下一首", symbol: "forward.end.fill", enabled: model.canPlayNext) { model.next() }
-            iconButton("前进 10 秒", symbol: "goforward.10", enabled: model.canSeek) {
+            iconButton("前进 10 秒", symbol: "goforward.10", enabled: model.canShowProgress) {
                 model.seek(to: model.snapshot.position + 10)
             }
         }

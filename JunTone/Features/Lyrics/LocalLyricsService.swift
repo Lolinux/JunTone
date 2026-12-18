@@ -6,15 +6,18 @@ actor LocalLyricsService: LyricsServing {
     private let access: any FolderAccessProviding
     private let files: any PlaybackFileProviding
     private let embedded: any EmbeddedLyricsReading
+    private let onlineDirectory: URL
     private var settings = LyricsSettings()
     private var loaded = false
     private var folderIndex: LyricsFileIndex?
     private var indexRoot: URL?
 
     init(store: any LyricsSettingsStoring = LyricsSettingsStore(), access: any FolderAccessProviding = SecurityScopedFolderAccess(),
-         embedded: any EmbeddedLyricsReading = NativeEmbeddedLyricsReader()) {
+         embedded: any EmbeddedLyricsReading = NativeEmbeddedLyricsReader(),
+         onlineDirectory: URL = URL.applicationSupportDirectory.appending(path: "JunTone/OnlineLyrics")) {
         self.store = store; self.access = access
         self.files = PlaybackFileAccess(access: access); self.embedded = embedded
+        self.onlineDirectory = onlineDirectory
     }
 
     func load(_ request: LyricsRequest?) async throws -> LyricsLoadResult {
@@ -24,6 +27,15 @@ actor LocalLyricsService: LyricsServing {
         do {
             try Task.checkCancellation()
             let id = request.track.id
+            if let online = settings.onlineFiles?[id] {
+                result.hasSavedOnline = true
+                if online.active {
+                    result.hasOnline = true
+                    result.document = try read(onlineURL(online))
+                    result.source = "已保存的在线歌词"
+                    return result
+                }
+            }
             if let edit = settings.edits?[id] {
                 result.hasEdit = true
                 let (document, renewed) = try withLocation(edit, directory: false) { try read($0) }
@@ -94,14 +106,22 @@ actor LocalLyricsService: LyricsServing {
         case let .saveEdit(id, export, url):
             try saveEdit(export, for: id, to: url)
             return
+        case let .saveOnline(id, data):
+            try saveOnline(data, for: id)
+            return
+        case let .exportOnline(id, url):
+            try exportOnline(for: id, to: url)
+            return
         case .restoreOriginal(let id):
-            next.edits?[id] = nil
+            if next.onlineFiles?[id]?.active == true { next.onlineFiles?[id]?.active = false }
+            else { next.edits?[id] = nil }
         case .refresh: folderIndex = nil; indexRoot = nil; return
         case .folder(let url):
             next.folder = try url.map { try authorize($0, directory: true) }
         case .associate(let id, let url):
             next.associations[id] = try authorize(url, directory: false)
             next.edits?[id] = nil
+            next.onlineFiles?[id]?.active = false
         case .clearAssociation(let id): next.associations[id] = nil
         case .candidate(let id, let path):
             guard let folder = settings.folder else { throw LyricsError.access }
@@ -112,6 +132,7 @@ actor LocalLyricsService: LyricsServing {
             }
             next.folder = renewed; next.associations[id] = location
             next.edits?[id] = nil
+            next.onlineFiles?[id]?.active = false
         }
         try Task.checkCancellation()
         try save(next)
@@ -135,8 +156,60 @@ actor LocalLyricsService: LyricsServing {
     }
 
     private func saveEdit(_ export: LyricExport, for id: String, to url: URL) throws {
-        guard url.isFileURL, url.pathExtension.lowercased() == "lrc" else { throw LyricsError.invalidPath }
         let data = try export.encoded()
+        try writeExternalLyrics(data, to: url) {
+            do {
+                _ = try read(url)
+                let location = LyricsLocation(name: url.lastPathComponent, bookmark: try access.createBookmark(for: url))
+                var next = settings
+                if next.edits == nil { next.edits = [:] }
+                if next.exportedFiles == nil { next.exportedFiles = [:] }
+                next.edits?[id] = location
+                next.onlineFiles?[id]?.active = false
+                next.exportedFiles?[id, default: []].insert(exportID(url))
+                try save(next)
+            } catch { throw LyricEditError.association }
+        }
+    }
+
+    private func onlineURL(_ entry: SavedOnlineLyrics) -> URL {
+        onlineDirectory.appending(path: entry.fileID.uuidString + ".lrc")
+    }
+
+    private func saveOnline(_ data: Data, for id: String) throws {
+        let document = try LyricsDocument.parse(data)
+        guard document.lines.contains(where: { !$0.text.isEmpty }) else { throw LyricsError.empty }
+        try Task.checkCancellation()
+        let entry = SavedOnlineLyrics(fileID: UUID())
+        let file = onlineURL(entry)
+        try FileManager.default.createDirectory(at: onlineDirectory, withIntermediateDirectories: true)
+        try data.write(to: file, options: .withoutOverwriting)
+        do {
+            var next = settings
+            if next.onlineFiles == nil { next.onlineFiles = [:] }
+            next.onlineFiles?[id] = entry
+            try save(next)
+        } catch {
+            do { try FileManager.default.removeItem(at: file) }
+            catch { AppLog.lyrics.error("Unassociated online lyrics copy could not be removed") }
+            throw error
+        }
+    }
+
+    private func exportOnline(for id: String, to url: URL) throws {
+        guard let entry = settings.onlineFiles?[id] else { throw LyricsError.unavailable }
+        let file = onlineURL(entry)
+        let data = try readData(file)
+        try writeExternalLyrics(data, to: url) {
+            var next = settings
+            if next.exportedFiles == nil { next.exportedFiles = [:] }
+            next.exportedFiles?[id, default: []].insert(exportID(url))
+            try save(next)
+        }
+    }
+
+    private func writeExternalLyrics(_ data: Data, to url: URL, afterWrite: () throws -> Void) throws {
+        guard url.isFileURL, url.pathExtension.lowercased() == "lrc" else { throw LyricsError.invalidPath }
         try Task.checkCancellation()
         guard access.startAccess(to: url) else { throw LyricsError.access }
         defer { access.stopAccess(to: url) }
@@ -144,18 +217,7 @@ actor LocalLyricsService: LyricsServing {
         do { try data.write(to: url, options: .withoutOverwriting) }
         catch CocoaError.fileWriteFileExists { throw LyricEditError.existing }
         catch { throw LyricEditError.write }
-        do {
-            _ = try read(url)
-            let location = LyricsLocation(name: url.lastPathComponent, bookmark: try access.createBookmark(for: url))
-            var next = settings
-            if next.edits == nil { next.edits = [:] }
-            if next.exportedFiles == nil { next.exportedFiles = [:] }
-            next.edits?[id] = location
-            next.exportedFiles?[id, default: []].insert(exportID(url))
-            try save(next)
-        } catch {
-            throw LyricEditError.association
-        }
+        try afterWrite()
     }
 
     private func loadSettings() throws {
@@ -202,6 +264,10 @@ actor LocalLyricsService: LyricsServing {
     }
 
     private func read(_ url: URL) throws -> LyricsDocument {
+        try LyricsDocument.parse(readData(url))
+    }
+
+    private func readData(_ url: URL) throws -> Data {
         try Task.checkCancellation()
         try validate(url, directory: false)
         let handle: FileHandle
@@ -209,6 +275,7 @@ actor LocalLyricsService: LyricsServing {
         defer { try? handle.close() }
         let data = try handle.read(upToCount: LyricsDocument.maximumBytes + 1) ?? Data()
         try Task.checkCancellation()
-        return try LyricsDocument.parse(data)
+        guard data.count <= LyricsDocument.maximumBytes else { throw LyricsError.tooLarge }
+        return data
     }
 }

@@ -53,7 +53,8 @@ struct JunToneApp: App {
         Settings {
             if let workspace {
                 AppearanceSettings(model: workspace.appearance, output: workspace.output, playback: workspace.playback,
-                                   equalizer: workspace.equalizer, listening: workspace.listeningPreferences)
+                                   equalizer: workspace.equalizer, listening: workspace.listeningPreferences,
+                                   onlineLyrics: workspace.onlineLyricsSettings, recordings: workspace.recordingSettings)
             }
         }
         Window("音乐文件夹", id: "music-folders") {

@@ -29,7 +29,18 @@ struct LyricStyle: Equatable, Codable, Sendable {
     enum Face: String, Codable { case system, song, kai }
     enum Weight: String, Codable { case regular, medium, bold }
     enum Placement: String, Codable { case leading, center, trailing }
-    enum Highlight: String, Codable { case accent, primary, orange, teal }
+    enum Highlight: String, Codable {
+        case accent, primary, orange, teal
+
+        func color(in scheme: ColorScheme, primary: Color = .primary) -> Color {
+            switch self {
+            case .accent: .accentColor
+            case .primary: primary
+            case .orange: scheme == .dark ? .orange : Color(red: 0.72, green: 0.29, blue: 0.02)
+            case .teal: scheme == .dark ? .mint : Color(red: 0, green: 0.42, blue: 0.39)
+            }
+        }
+    }
     static let sizes = 13...32
     static let spacings = 4...28
     var face: Face = .system
@@ -55,7 +66,7 @@ struct AppearancePreferences: Codable, Equatable {
 
 @MainActor @Observable
 final class AppearanceModel {
-    enum Page { case interface, lyrics, audio, equalizer }
+    enum Page { case interface, lyrics, audio, equalizer, online }
     static let key = "workspace.appearance.v1"
     private let defaults: UserDefaults
     var page: Page = .interface
@@ -87,7 +98,7 @@ final class AppearanceModel {
             reset.lyrics = value.lyrics
             value = reset
         case .lyrics: value.lyrics = LyricStyle()
-        case .audio, .equalizer: break // Output preferences are stored separately.
+        case .audio, .equalizer, .online: break // Output preferences are stored separately.
         }
     }
 }

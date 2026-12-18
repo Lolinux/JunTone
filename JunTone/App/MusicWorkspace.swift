@@ -24,6 +24,9 @@ final class MusicWorkspace {
     let appearance = AppearanceModel()
     let layout = WorkspaceLayoutModel()
     let listeningPreferences = ListeningPreferencesModel()
+    let recordingSettings = RecordingSettings()
+    let onlineLyricsSettings = OnlineLyricsSettings()
+    let onlineLyricsService = OnlineLyricsService()
     @ObservationIgnored lazy var listening = ListeningSurfaces(workspace: self)
     var isQueueVisible: Bool {
         get { layout.value.panel == .queue }

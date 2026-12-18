@@ -5,6 +5,11 @@ struct LyricsLocation: Codable, Equatable, Sendable {
     var bookmark: Data
 }
 
+struct SavedOnlineLyrics: Codable, Equatable, Sendable {
+    let fileID: UUID
+    var active = true
+}
+
 struct LyricsSettings: Codable, Equatable, Sendable {
     var version = 1
     var folder: LyricsLocation?
@@ -12,6 +17,7 @@ struct LyricsSettings: Codable, Equatable, Sendable {
     // An edited copy temporarily takes precedence over the original manual choice.
     var edits: [String: LyricsLocation]?
     var exportedFiles: [String: Set<String>]?
+    var onlineFiles: [String: SavedOnlineLyrics]?
 }
 
 protocol LyricsSettingsStoring: Sendable {
@@ -60,11 +66,14 @@ struct LyricsLoadResult: Equatable, Sendable {
     var folderName: String?
     var hasManual = false
     var hasEdit = false
+    var hasOnline = false
+    var hasSavedOnline = false
     var error: String?
 }
 
 enum LyricsAction: Sendable {
     case saveEdit(String, LyricExport, URL), restoreOriginal(String)
+    case saveOnline(String, Data), exportOnline(String, URL)
     case folder(URL?), associate(String, URL), clearAssociation(String), candidate(String, String), refresh
 }
 

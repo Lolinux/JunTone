@@ -71,7 +71,8 @@ struct WorkspacePanels: View {
                 ResizableMusicPanel(layout: workspace.layout, panel: panel, availableWidth: max(0, geometry.size.width - 24)) {
                     switch panel {
                     case .lyrics:
-                        LyricsPanel(model: workspace.lyrics, playback: workspace.playback, appearance: workspace.appearance) {
+                        LyricsPanel(model: workspace.lyrics, playback: workspace.playback, appearance: workspace.appearance,
+                                    onlineSettings: workspace.onlineLyricsSettings, onlineService: workspace.onlineLyricsService) {
                             workspace.isLyricsVisible = false
                         }
                     case .queue:

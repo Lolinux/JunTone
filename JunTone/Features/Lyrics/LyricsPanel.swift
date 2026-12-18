@@ -5,6 +5,8 @@ struct LyricsPanel: View {
     let model: LyricsModel
     let playback: PlaybackModel
     let appearance: AppearanceModel
+    let onlineSettings: OnlineLyricsSettings
+    let onlineService: OnlineLyricsService
     let close: () -> Void
     @Environment(\.openSettings) private var openSettings
     private var style: LyricStyle { appearance.value.lyrics }
@@ -12,6 +14,7 @@ struct LyricsPanel: View {
     @State private var picker: PickerTarget = .folder
     @State private var followsPlayback = true
     @State private var editor: LyricEditorContext?
+    @State private var onlineSearch: OnlineLyricsSearchContext?
     @State private var restoreTarget: LyricsRequest?
     private enum PickerTarget { case folder, file(String) }
     private var active: Int? { model.result.document?.displayID(at: playback.snapshot.position, hideBlanks: style.hideBlanks) }
@@ -68,13 +71,17 @@ struct LyricsPanel: View {
         .sheet(item: $editor) { context in
             LyricEditor(context: context, model: model, playback: playback)
         }
+        .sheet(item: $onlineSearch) { context in
+            OnlineLyricsPanel(context: context, model: model, playback: playback,
+                              settings: onlineSettings, service: onlineService)
+        }
         .alert("恢复原版歌词？", isPresented: Binding(
             get: { restoreTarget != nil }, set: { if !$0 { restoreTarget = nil } }
         ), presenting: restoreTarget) { target in
             Button("取消", role: .cancel) {}
             Button("恢复原版") { model.perform(.restoreOriginal(target.track.id)) }
         } message: { target in
-            Text("《\(target.title)》将重新使用编辑前的歌词。已另存的 LRC 文件会保留。")
+            Text("《\(target.title)》将重新使用先前的歌词。已保存的 LRC 文件会保留。")
         }
     }
 
@@ -105,6 +112,7 @@ struct LyricsPanel: View {
                     Button("新建歌词", action: newLyrics).buttonStyle(.borderedProminent)
                     Button("选择文件…") { chooseFile() }
                 }
+                Button("搜索在线歌词…", action: startOnlineSearch).buttonStyle(.borderless)
             } else { Button("设置歌词文件夹…") { picker = .folder; isChoosing = true } }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -117,8 +125,28 @@ struct LyricsPanel: View {
         guard let request = model.request else { return }
         editor = LyricEditorContext(trackID: request.track.id, title: request.title, source: nil, document: nil)
     }
+    private func startOnlineSearch() {
+        guard let request = model.request else { return }
+        let duration = playback.selectedTrack?.id == request.track.id ? playback.snapshot.duration : 0
+        onlineSearch = OnlineLyricsSearchContext(request: request, original: model.result.document,
+                                               source: model.result.source, duration: duration)
+    }
+
+    private func exportOnline(_ request: LyricsRequest) {
+        guard let window = NSApp.keyWindow else { return }
+        let panel = NSSavePanel()
+        panel.title = "导出 LRC"
+        panel.allowedContentTypes = [UTType(filenameExtension: "lrc") ?? .plainText]
+        panel.nameFieldStringValue = request.title.replacingOccurrences(of: "/", with: "-") + " - 在线歌词.lrc"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let destination = panel.url else { return }
+            model.perform(.exportOnline(request.track.id, destination))
+        }
+    }
     private var options: some View {
         Menu {
+            Button("搜索在线歌词…", systemImage: "magnifyingglass", action: startOnlineSearch)
+                .disabled(model.request == nil)
             if let request = model.request, let document = model.result.document {
                 Button("编辑歌词…", systemImage: "square.and.pencil") {
                     editor = LyricEditorContext(trackID: request.track.id, title: request.title,
@@ -128,8 +156,11 @@ struct LyricsPanel: View {
             if model.request != nil {
                 Button("新建歌词…", systemImage: "doc.badge.plus", action: newLyrics)
             }
-            if model.result.hasEdit, let request = model.request {
+            if (model.result.hasEdit || model.result.hasOnline), let request = model.request {
                 Button("恢复原版…", systemImage: "arrow.uturn.backward") { restoreTarget = request }
+            }
+            if model.result.hasSavedOnline, let request = model.request {
+                Button("导出 LRC…", systemImage: "square.and.arrow.up") { exportOnline(request) }
             }
             Button("歌词样式…", systemImage: "textformat") {
                 appearance.page = .lyrics
@@ -137,7 +168,7 @@ struct LyricsPanel: View {
             }
             Divider()
             Button("选择歌词文件…") { chooseFile() }.disabled(model.request == nil)
-            if !model.result.hasEdit, model.result.hasManual, let request = model.request {
+            if !model.result.hasEdit, !model.result.hasOnline, model.result.hasManual, let request = model.request {
                 Button("移除歌词关联") { model.perform(.clearAssociation(request.track.id)) }
             }
             Divider()

@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import JunTone
 
@@ -53,5 +55,44 @@ final class AppearanceTests: XCTestCase {
             XCTAssertLessThan(heights[1], heights[2])
             XCTAssertGreaterThanOrEqual(heights[0], size.points * 2.5 + 4)
         }
+    }
+
+    func testLyricHighlightsAdaptToCaptionBackgroundAndKeepItsBaseTextColor() {
+        XCTAssertEqual(LyricStyle.Highlight.primary.color(in: .dark, primary: .white), .white)
+        XCTAssertEqual(LyricStyle.Highlight.primary.color(in: .light, primary: .black), .black)
+        XCTAssertEqual(LyricStyle.Highlight.accent.color(in: .dark), .accentColor)
+        XCTAssertEqual(LyricStyle.Highlight.orange.color(in: .dark), .orange)
+        XCTAssertEqual(LyricStyle.Highlight.teal.color(in: .dark), .mint)
+        XCTAssertNotEqual(LyricStyle.Highlight.orange.color(in: .light), .orange)
+        XCTAssertNotEqual(LyricStyle.Highlight.teal.color(in: .light), .mint)
+    }
+
+    func testLeavingCustomDesktopBackgroundClosesTheNativeColorPanel() async throws {
+        let defaults = try store()
+        let listening = ListeningPreferencesModel(defaults: defaults)
+        listening.value.desktopBackground = .custom
+        let model = AppearanceModel(defaults: defaults)
+        model.page = .lyrics
+        let engine = NativeAudioEngine()
+        let settings = AppearanceSettings(model: model,
+            output: AudioOutputModel(engine: engine, preferences: OutputPreferences(defaults: defaults)),
+            playback: PlaybackModel(engine: engine), equalizer: EqualizerModel(engine: engine, defaults: defaults),
+            listening: listening, onlineLyrics: OnlineLyricsSettings(defaults: defaults), recordings: RecordingSettings(defaults: defaults))
+        let window = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 500, height: 658),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = NSHostingController(rootView: settings)
+        let panel = NSColorPanel.shared
+        defer { panel.orderOut(nil); window.orderOut(nil) }
+        window.orderFrontRegardless()
+        window.displayIfNeeded()
+        panel.orderFrontRegardless()
+        XCTAssertTrue(panel.isVisible)
+
+        listening.value.desktopBackground = .mist
+        let deadline = ContinuousClock.now + .seconds(1)
+        while panel.isVisible && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(panel.isVisible)
     }
 }

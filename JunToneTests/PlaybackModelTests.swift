@@ -323,6 +323,23 @@ final class PlaybackModelTests: XCTestCase {
         XCTAssertNil(model.selectedTrack)
     }
 
+    func testPauseAndResumeKeepProgressVisibleWhileCommandsAreBusy() async throws {
+        let model = PlaybackModel(engine: ModelTestEngine(), files: ModelTestFiles())
+        model.play(LibraryTrack(relativePath: "one.flac"), bookmark: Data())
+        try await settle(model)
+        model.togglePlayback()
+        XCTAssertTrue(model.isCommandRunning)
+        XCTAssertTrue(model.canShowProgress)
+        XCTAssertFalse(model.canSeek)
+        try await settle(model)
+        model.togglePlayback()
+        XCTAssertTrue(model.isCommandRunning)
+        XCTAssertTrue(model.canShowProgress)
+        XCTAssertFalse(model.canSeek)
+        try await settle(model)
+        XCTAssertTrue(model.canSeek)
+    }
+
     func testStoppingDuringLoadPreventsLateAutoplay() async throws {
         let engine = ModelTestEngine(delayLoad: true)
         let model = PlaybackModel(engine: engine, files: ModelTestFiles())
