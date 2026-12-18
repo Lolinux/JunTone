@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>钧天 · 歌曲资料补全原型</title>
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #f4f4f6; --muted: #b0b0b6; --line: #454447;
+  --page: #171719; --window: #242323; --chrome: #292828; --panel: #2e2c2e;
+  --row: #2b2a2b; --button: #424145; --hover: #4e4d52;
+  --blue: #087bfa; --primary: #0766d8; --active: #6cb1ff; --selected: #253e61;
+  --warning: #ffcf94; --warning-bg: #48372a;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  color: var(--ink); background: var(--page);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, h3, p { margin: 0; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--active); outline-offset: 3px; }
+[hidden] { display: none !important; }
+::selection { color: white; background: #1b4e91; }
+main { width: min(100% - 48px, 1176px); margin: 23px auto; }
+.page-head, .titlebar, .library-head, .song, .bar, .actions {
+  display: flex; align-items: center;
+}
+.page-head { justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.page-head h1 { font-size: 17px; font-weight: 650; }
+.demo-control { display: flex; gap: 14px; align-items: center; font-size: 11px; color: var(--muted); }
+
+input[type="checkbox"], input[type="range"] { accent-color: var(--blue); }
+.window {
+  --rail: 188px;
+  position: relative; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: 51px minmax(420px, 1fr) auto; min-height: 620px;
+  border: 1px solid #434244; border-radius: 16px; background: var(--window); overflow: hidden;
+  box-shadow: 0 18px 48px #0006;
+}
+.rail { grid-area: 1 / 1 / 3 / 2; display: flex; flex-direction: column; gap: 22px; background: #282727; border-right: 1px solid #3c3b3c; padding: 17px 11px 12px; }
+.window-lights { display: flex; gap: 7px; padding-left: 6px; height: 17px; align-items: center; }
+.window-lights i { width: 11px; height: 11px; border-radius: 50%; background: #fe5f57; }
+.window-lights i:nth-child(2) { background: #f9bd2d; }
+.window-lights i:nth-child(3) { background: #36c844; }
+.nav-group { display: grid; gap: 3px; }
+.nav-group h2 { font-size: 11px; color: var(--muted); margin: 0 7px 2px; font-weight: 570; }
+.nav-group div { display: flex; gap: 9px; align-items: center; padding: 7px 8px; min-height: 31px; border-radius: 8px; font-size: 13px; }
+.nav-group div[aria-current="page"] { background: #3b3a3d; font-weight: 650; }
+.nav-mark { width: 15px; height: 13px; display: block; border: 1.5px solid #65adff; border-radius: 4px; flex: none; }
+.nav-mark.artist { border-radius: 50%; width: 13px; margin-inline: 1px; }
+.nav-mark.history { border-radius: 50%; position: relative; }
+.nav-mark.history::after { content: ""; position: absolute; inset: 2px 4px 4px 5px; border-left: 1px solid #65adff; border-bottom: 1px solid #65adff; }
+.nav-mark.playlist { height: 11px; border-inline: 0; border-radius: 0; }
+.rail-bottom { margin-top: auto; font-size: 12px; color: var(--muted); padding-left: 7px; }
+.titlebar { grid-area: 1 / 2; gap: 13px; padding: 8px 19px; background: var(--chrome); border-bottom: 1px solid #3d3c3d; }
+.window-name { font-weight: 680; font-size: 17px; }
+.library { grid-area: 2 / 2; min-width: 0; overflow: hidden; }
+.library-head { min-height: 69px; padding: 14px 20px; justify-content: space-between; }
+.library-head h2 { font-weight: 700; font-size: 21px; }
+.library-head p { font-size: 12px; margin-top: 3px; color: var(--muted); }
+.library-search { margin: 0 20px 13px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); padding: 7px 9px; width: min(100% - 40px, 331px); border-radius: 7px; border: 1px solid var(--line); background: #2d2c2d; }
+.loupe { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; position: relative; margin-right: 3px; }
+.loupe::after { content: ""; position: absolute; width: 5px; height: 1.5px; right: -4px; bottom: -2px; background: currentColor; transform: rotate(45deg); }
+.music-table { width: 100%; border-spacing: 0; table-layout: fixed; text-align: left; font-size: 13px; }
+.music-table th { height: 30px; border-block: 1px solid var(--line); padding: 0 10px; font-size: 11px; }
+.music-table th:first-child { padding-left: 65px; width: 44%; }
+.music-table td { height: 43px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.music-table td:first-child { color: var(--ink); }
+.music-table tbody tr:nth-child(even) { background: var(--row); }
+.music-table .song-cell { display: flex; align-items: center; gap: 8px; padding-left: 17px; font-weight: 610; }
+.row-state { width: 8px; flex: none; color: var(--active); }
+.player { grid-area: 3 / 1 / 4 / -1; display: grid; padding: 12px 18px 11px; grid-template-columns: 1fr auto 1fr; row-gap: 10px; align-items: center; min-height: 108px; border-top: 1px solid var(--line); }
+.song { gap: 10px; }
+.song strong, .song small { display: block; }
+.song strong { font-size: 13px; }
+.song small { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.transport { display: flex; align-items: center; gap: 11px; }
+.button { border: 1px solid #555359; border-radius: 6px; background: var(--button); color: var(--ink); padding: 5px 10px; min-height: 29px; font-size: 12px; font-weight: 590; white-space: nowrap; }
+.button:hover:not(:disabled) { background: var(--hover); }
+.button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+.button.primary:hover:not(:disabled) { background: #0d6ce1; }
+.button:disabled { background: #38373a; border-color: #47464a; color: #a2a1a5; }
+:root { font-size: 13px; font-variant-numeric: tabular-nums; scrollbar-color: #656369 transparent; }
+body { min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+button { color: inherit; }
+svg { display: block; flex: none; }
+.art { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; overflow: hidden; }
+.window { height: clamp(620px, calc(100svh - 86px), 800px); }
+.music-table .art { width: 28px; }
+#current { background: var(--selected); cursor: pointer; }
+#current:hover { background: #2b4972; }
+#current td { color: #fff; }
+#current button, #artwork, .icon, .zoom { border: 0; border-radius: 6px; padding: 0; background: transparent; }
+#current button:hover { text-decoration: underline; }
+#artwork { width: 48px; }
+#artwork:hover { filter: brightness(1.2); }
+.transport { color: #aaa9ad; gap: 18px; }
+.transport .pause { padding: 12px; color: #fff; border-radius: 50%; background: var(--blue); }
+.tools { justify-self: end; display: flex; gap: 20px; color: #ccc; }
+.progress { grid-column: 1/-1; display: flex; gap: 13px; align-items: center; font-size: 11px; color: var(--muted); }
+.progress span { height: 6px; border-radius: 5px; background: #464547; flex: 1; }
+.progress span::before { content: ""; display: block; background: var(--blue); border-radius: inherit; width: 31%; height: 100%; }
+dialog {
+  margin: auto; padding: 0; border: 0; width: min(536px, 100% - 28px); max-width: none;
+  max-height: calc(100dvh - 32px); border-radius: 16px; background: var(--panel); color: var(--ink);
+  box-shadow: 0 16px 54px #0009, inset 0 0 0 1px #ffffff24; overflow: auto;
+}
+dialog::backdrop { background: rgb(0 0 0 / 43%); }
+dialog h2 { font-size: 14px; font-weight: 650; }
+#info { padding: 22px 24px 18px; }
+.bar { justify-content: space-between; gap: 14px; }
+.icon { display: grid; place-items: center; color: #aaa9ad; width: 25px; height: 25px; }
+.icon:hover { color: #eee; }
+.details { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 24px; align-items: start; margin: 19px 0 22px; }
+.details .art { box-shadow: 0 3px 7px #0003; }
+.details h3 { font-size: 17px; font-weight: 640; }
+.details p { color: var(--muted); font-size: 15px; margin-top: 5px; }
+dl { border-top: 1px solid var(--line); display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 12px 0 0; padding-top: 12px; line-height: 1.38; }
+dt, .sub { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.sub { font-size: 12px; line-height: 1.5; }
+#source { margin-top: 9px; font-size: 11px; }
+.actions { gap: 9px; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 15px; }
+.actions .sub { flex: 1; }
+#restore { margin-right: auto; }
+#sheet.searching { width: min(786px, 100% - 24px); }
+#search-view { padding: 20px; }
+#search-view h2, #restore-dialog h2 { font-size: 16px; }
+#search-view header p { margin-top: 5px; }
+form { display: flex; align-items: center; gap: 9px; margin: 16px 0; }
+.query { flex: 1; display: flex; align-items: center; gap: 5px; color: var(--muted); min-width: 0; background: #242324; border: 1px solid #58575a; padding-inline: 10px 6px; border-radius: 7px; }
+.query:focus-within { outline: 2px solid var(--blue); }
+.query input { width: 100%; height: 30px; font-size: 13px; border: 0; color: var(--ink); background: none; outline: none; caret-color: var(--active); }
+form .button { height: 32px; min-width: 64px; }
+.match { display: grid; grid-template-columns: 37% minmax(0,1fr); border-top: 1px solid var(--line); min-height: 338px; }
+.match h3 { font-size: 13px; }
+.results { border-right: 1px solid var(--line); padding: 15px 14px 15px 0; }
+#options { margin-top: 12px; display: grid; gap: 5px; }
+.choice { background: transparent; border: 1px solid transparent; border-radius: 8px; display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 10px; text-align: left; padding: 10px 8px; width: 100%; }
+.choice:hover { background: #3a393b; }
+.choice[aria-pressed="true"] { background: var(--selected); border-color: #4d75a8; }
+.choice strong { font-weight: 615; }
+.choice small { display: block; font-size: 12px; line-height: 1.45; margin-top: 3px; color: #bdbcc1; }
+.choice[aria-pressed="true"] small { color: #d1e3fa; }
+.caution { color: var(--warning); }
+.compare { padding: 15px 0 15px 18px; min-width: 0; }
+#reason { margin: 6px 0 12px; min-height: 19px; font-size: 12px; line-height: 1.5; }
+#reason.good { color: #97dabb; }
+.field { display: grid; align-items: center; grid-template-columns: 98px repeat(2, minmax(0,1fr)); gap: 8px; min-height: 46px; border-top: 1px solid #48474a; }
+.field.head { border-top: 0; min-height: 30px; color: var(--muted); font-size: 12px; }
+.field > span { overflow-wrap: anywhere; }
+.field label { display: flex; align-items: center; gap: 7px; cursor: pointer; min-height: 32px; }
+.field input { margin: 0; width: 15px; height: 15px; cursor: pointer; }
+.field label:has(:disabled) { color: var(--muted); cursor: default; }
+.field .empty { color: var(--muted); }
+.field:has(:checked) .new { color: #8fc4ff; }
+.field.artwork { padding-block: 12px; }
+.zoom { width: min(100%, 96px); cursor: zoom-in; }
+.zoom:hover { outline: 2px solid var(--active); }
+#selection { min-height: 18px; }
+#search-view .actions { padding-top: 16px; }
+#empty { grid-column: 1/-1; margin: auto; text-align: center; padding: 25px 10px; }
+#empty p { margin: 7px 0 15px; }
+#restore-dialog { width: min(360px, 100% - 28px); padding: 21px; }
+#restore-dialog p { margin: 10px 0 18px; line-height: 1.6; }
+#large { width: min(400px, 90vw); cursor: zoom-out; }
+#large .art { border-radius: 0; }
+#large .icon { position: absolute; top: 12px; right: 12px; background: #171719a6; color: white; border-radius: 50%; }
+@media(max-width: 900px) {
+  main { width: calc(100% - 22px); margin: 12px auto; }
+  .window { --rail: 154px; }
+  .tools { gap: 12px; }
+}
+@media(max-width: 720px) {
+  .window { grid-template-columns: 1fr; }
+  .rail, .tools { display: none; }
+  .titlebar { grid-area: 1/1; }
+  .library { grid-area: 2/1; }
+  .player { grid-template-columns: 1fr auto; }
+  #search-view { padding: 16px; }
+  .match { grid-template-columns: minmax(0, 1fr); min-height: 260px; }
+  .results { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 0; }
+  #options { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .choice { display: block; padding: 7px; }
+  .choice .art { width: 32px; margin-bottom: 7px; }
+  .choice strong, .choice small { font-size: 11px; }
+  .compare { padding: 12px 0; }
+  .field { grid-template-columns: 82px repeat(2, minmax(0,1fr)); gap: 5px; }
+  .field label { font-size: 12px; }
+  .actions { flex-wrap: wrap; }
+  .actions .sub { flex: 1 0 100%; }
+  #search-view .actions { position: sticky; bottom: -16px; padding-block: 10px 16px; background: var(--panel); }
+}
+@media(max-width: 530px) {
+  .page-head h1 { font-size: 14px; }
+  .demo-control { font-size: 10px; }
+  #info { padding: 16px; }
+  .details { grid-template-columns: 1fr; gap: 14px; }
+  .details .art { width: 112px; }
+  .transport { gap: 7px; }
+  .transport svg:not(.pause) { display: none; }
+  .music-table th:first-child { width: 52%; }
+  #search-view header .sub { font-size: 11px; }
+  .field.artwork .zoom { width: min(100%, 72px); }
+}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="close-icon" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="currentColor"/><path d="m7 7 6 6m0-6-6 6" stroke="#302f31" stroke-linecap="round" stroke-width="1.7"/></symbol>
+    <symbol id="next" viewBox="0 0 20 20"><path fill="currentColor" d="M3 4Q3 3 4 3.5L14 9.5V4Q14 3 15 3H16Q17 3 17 4V16Q17 17 16 17H15Q14 17 14 16V10.5L4 16.5Q3 17 3 16Z"/></symbol>
+    <linearGradient id="paper" x2="0.3" y2="1"><stop stop-color="#f7e3bc"/><stop offset="1" stop-color="#d7b08b"/></linearGradient>
+    <linearGradient id="water" x2="0.3" y2="1"><stop stop-color="#3a8080"/><stop offset="1" stop-color="#113344"/></linearGradient>
+    <linearGradient id="dusk" x2=".85" y2="1"><stop stop-color="#518da9"/><stop offset="1" stop-color="#102844"/></linearGradient>
+    <symbol id="single" viewBox="0 0 200 200">
+      <rect width="200" height="200" fill="url(#paper)"/>
+      <circle cx="135" cy="77" r="35" fill="#cf5939"/>
+      <path d="M0 102 Q48 81 114 106 T220 88 V200 H0" fill="url(#water)"/>
+      <path d="M-5 109 Q45 88 115 113 T220 96 M-5 116 Q47 96 115 120 T220 104 M-5 123 Q49 104 115 128 T220 114 M-5 131 Q51 113 115 136 T220 125" stroke="#ede3bd" fill="none" stroke-width="1.2"/>
+      <text x="17" y="34" font-size="16" font-weight="700" fill="#173e47" letter-spacing="3">潮汐来信</text>
+      <text x="18" y="52" font-size="8" fill="#173e47" letter-spacing="2">序岸</text>
+      <text x="17" y="180" fill="#f1deb6" font-size="8" letter-spacing="2">TIDAL LETTERS</text>
+    </symbol>
+    <symbol id="studio" viewBox="0 0 200 200">
+      <rect width="200" height="200" fill="url(#dusk)"/>
+      <circle cx="69" cy="91" r="37" fill="#cfe8e0"/>
+      <path d="M0 99 Q42 85 91 100 T200 98 V200 H0" fill="url(#dusk)"/>
+      <g fill="none" stroke="#b8dce2">
+        <path id="wave" d="M-5 98 Q42 85 91 100 T204 96"/>
+        <use href="#wave" y="9" opacity=".86"/><use href="#wave" y="18" opacity=".72"/>
+        <use href="#wave" y="27" opacity=".58"/><use href="#wave" y="36" opacity=".44"/>
+        <use href="#wave" y="45" opacity=".3"/><use href="#wave" y="54" opacity=".18"/>
+      </g>
+      <text x="16" y="31" font-size="14" fill="#f3f9ef" letter-spacing="4">海面留声</text>
+      <text x="148" y="178" font-size="10" fill="#f3f9ef" letter-spacing="3">序岸</text>
+    </symbol>
+    <symbol id="live" viewBox="0 0 200 200">
+      <rect width="200" height="200" fill="#261727"/>
+      <g fill="#eb6434"><path d="M164 0 0 138V0Z"/><path d="M200 17 0 185V158L192 0H200Z"/><path d="M200 30 0 198H30L200 57Z"/></g>
+      <text x="10" y="46" fill="#241829" font-size="34" font-weight="900">LIVE</text>
+      <text x="63" y="178" fill="#ffdfc7" font-size="15" font-weight="700" letter-spacing="2">序岸 · 现场录音</text>
+    </symbol>
+    <symbol id="island" viewBox="0 0 200 200">
+      <rect width="200" height="200" fill="#c6b4eb"/>
+      <g stroke="#3f3266" fill="none" stroke-width="6" transform="rotate(-25 100 100)">
+        <ellipse cx="100" cy="90" rx="40" ry="69"/><ellipse cx="100" cy="90" rx="54" ry="69"/><ellipse cx="100" cy="90" rx="68" ry="69"/>
+      </g>
+      <circle cx="100" cy="90" r="21" fill="#fbf0b4"/>
+      <text x="100" y="189" text-anchor="middle" fill="#2e2345" font-size="13" letter-spacing="7">岛屿之间</text>
+    </symbol>
+  </defs>
+</svg>
+<main>
+  <header class="page-head">
+    <h1>歌曲资料补全</h1>
+    <div class="demo-control">交互原型 · 仅使用演示数据</div>
+  </header>
+  <article class="window" aria-label="钧天音乐库">
+    <aside class="rail" aria-label="播放导航">
+      <div class="window-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <section class="nav-group">
+        <h2>音乐库</h2>
+        <div aria-current="page"><i class="nav-mark" aria-hidden="true"></i>全部音乐</div>
+        <div><i class="nav-mark" aria-hidden="true"></i>专辑</div>
+        <div><i class="nav-mark artist" aria-hidden="true"></i>艺术家</div>
+        <div><i class="nav-mark history" aria-hidden="true"></i>最近播放</div>
+      </section>
+      <section class="nav-group">
+        <h2>播放列表</h2>
+        <div><i class="nav-mark playlist" aria-hidden="true"></i>试听</div>
+      </section>
+      <span class="rail-bottom">＋ 新建播放列表</span>
+    </aside>
+    <div class="titlebar"><span class="window-name">钧天 · JunTone</span></div>
+    <section class="library" aria-labelledby="library-title">
+      <header class="library-head"><div><h2 id="library-title">音乐库</h2><p>2 个音乐文件夹</p></div></header>
+      <div class="library-search"><i class="loupe" aria-hidden="true"></i>搜索歌曲、艺术家或专辑</div>
+      <table class="music-table">
+        <thead><tr><th scope="col">标题</th><th scope="col">艺术家</th><th scope="col">专辑</th></tr></thead>
+        <tbody id="songs"></tbody>
+      </table>
+    </section>
+    <footer class="player">
+      <div class="song">
+        <button id="artwork" title="歌曲信息" aria-label="查看当前歌曲信息"></button>
+        <div><strong>潮汐来信</strong><small id="byline"></small></div>
+      </div>
+      <div class="transport" aria-hidden="true">
+        <svg width="21" height="21" style="transform:scaleX(-1)"><use href="#next"/></svg>
+        <svg class="pause" width="44" height="44" viewBox="0 0 20 20"><path d="M6 4v12M14 4v12" stroke="currentColor" stroke-linecap="round" stroke-width="4.5"/></svg>
+        <svg width="21" height="21"><use href="#next"/></svg>
+      </div>
+      <div class="tools" aria-hidden="true">
+        <svg width="18" height="18"><rect x="3" y="3" width="12" height="12" rx="2" fill="currentColor"/></svg>
+        <svg width="19" height="19" stroke="currentColor" stroke-width="1.5" fill="none"><rect x="1" y="2" width="17" height="15" rx="3"/><path d="M4 6h1m2 0h8M4 10h1m2 0h8M4 14h1m2 0h6"/></svg>
+        <svg width="20" height="20" fill="currentColor"><path d="M1 7H5L10 3V17L5 13H1Z"/><path d="M13 6Q16 10 13 14M16 3Q21 10 16 17" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </div>
+      <div class="progress"><time>1:10</time><span></span><time>3:47</time></div>
+    </footer>
+  </article>
+  <p class="sub" style="margin-top:12px">点击左下角封面，或右键点「潮汐来信」查看歌曲信息。</p>
+</main>
+<dialog id="sheet" aria-labelledby="info-title">
+  <section id="info">
+    <header class="bar">
+      <h2 id="info-title">歌曲信息</h2>
+      <button class="icon" id="close" title="关闭" aria-label="关闭歌曲信息"><svg width="20" height="20"><use href="#close-icon"/></svg></button>
+    </header>
+    <div class="details">
+      <div><div id="cover"></div><p id="source"></p></div>
+      <div>
+        <h3>潮汐来信</h3><p>序岸</p>
+        <dl>
+          <dt>专辑</dt><dd id="album"></dd>
+          <dt>发行年份</dt><dd id="year"></dd>
+          <dt>碟号</dt><dd>1</dd>
+          <dt>曲序</dt><dd>03</dd>
+          <dt>文件名</dt><dd>03 潮汐来信.flac</dd>
+          <dt>音频格式</dt><dd>FLAC</dd>
+          <dt>音源规格</dt><dd>44.1 kHz · 16 位 · 立体声</dd>
+          <dt>平均码率</dt><dd>886 kbps</dd>
+        </dl>
+      </div>
+    </div>
+    <footer class="actions">
+      <button class="button" id="restore" hidden>恢复原资料…</button>
+      <span class="sub" role="status" id="notice"></span>
+      <button class="button primary" id="find">查找资料…</button>
+    </footer>
+  </section>
+
+  <section id="search-view" hidden>
+    <header>
+      <h2 id="search-title">查找歌曲资料</h2>
+      <p class="sub">当前歌曲　潮汐来信 · 序岸 · 3:47</p>
+    </header>
+    <form id="search-form">
+      <label class="query"><i class="loupe" aria-hidden="true"></i>
+        <input type="search" id="query" aria-label="搜索歌名、艺术家或专辑" placeholder="搜索歌名、艺术家或专辑" required>
+      </label>
+      <button class="button" type="submit" id="search">搜索</button>
+    </form>
+    <div class="match">
+      <section class="results" id="results">
+        <div class="bar"><h3>搜索结果</h3><span id="count" class="sub" role="status"></span></div>
+        <div id="options" role="group" aria-label="歌曲版本"></div>
+      </section>
+      <section class="compare" id="compare">
+        <h3>选择要保存的资料</h3>
+        <p id="reason" role="status"></p>
+        <div class="field head"><span>项目</span><span>当前资料</span><span>查找结果</span></div>
+        <div id="fields"></div>
+        <p class="sub" id="selection" role="status"></p>
+      </section>
+      <div id="empty" hidden>
+        <h3>没找到匹配的歌曲</h3>
+        <p class="sub">试试只输入歌名，或检查艺术家名称。</p>
+        <button class="button" id="retry">用「潮汐来信」重新搜索</button>
+      </div>
+    </div>
+    <footer class="actions">
+      <span class="sub">只更新钧天曲库，原始音频文件保持不变。</span>
+      <button class="button" id="cancel">取消</button>
+      <button class="button primary" id="save" disabled>保存到曲库</button>
+    </footer>
+  </section>
+</dialog>
+<dialog id="restore-dialog" aria-labelledby="restore-title">
+  <h2 id="restore-title">恢复「潮汐来信」的原资料？</h2>
+  <p id="restore-description"></p>
+  <div class="actions">
+    <button class="button" id="keep" autofocus>取消</button>
+    <button class="button primary" id="confirm">恢复原资料</button>
+  </div>
+</dialog>
+<dialog id="large" aria-label="查看大图">
+  <div id="enlarged"></div>
+  <button class="icon" title="关闭大图" aria-label="关闭大图"><svg width="20" height="20"><use href="#close-icon"/></svg></button>
+</dialog>
+<script>
+const el = id => document.getElementById(id);
+const storeKey = 'juntone-song-information-demo-v1';
+const labels = {album: '专辑', year: '发行年份', cover: '封面'};
+const original = {album: '', year: '', cover: 'single'};
+const candidates = [
+  {title: '潮汐来信', artist: '序岸', seconds: 227, album: '海面留声', year: '2024', cover: 'studio'},
+  {title: '潮汐来信（现场版）', artist: '序岸', seconds: 266, album: '序岸 · 现场录音', year: '2025', cover: 'live'},
+  {title: '潮汐来信', artist: '南岛', seconds: 230, album: '岛屿之间', year: '2021', cover: 'island'}
+];
+const coverNames = {single: '潮汐来信', studio: '海面留声', live: '序岸 · 现场录音', island: '岛屿之间'};
+const art = id => '<svg class="art" viewBox="0 0 200 200" role="img" aria-label="《' + coverNames[id] + '》封面"><use href="#' + id + '"/></svg>';
+const duration = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+let current = {...original};
+let selected = null;
+let lastQuery = '';
+let persistent = true;
+try {
+  const saved = JSON.parse(localStorage.getItem(storeKey) || '{}');
+  for (const key of Object.keys(labels)) {
+    if (candidates.some(item => item[key] === saved?.[key])) current[key] = saved[key];
+  }
+} catch { persistent = false; }
+function changes() {
+  return Object.keys(labels).filter(key => current[key] !== original[key]);
+}
+function persist() {
+  try {
+    if (changes().length) localStorage.setItem(storeKey, JSON.stringify(current));
+    else localStorage.removeItem(storeKey);
+    persistent = true;
+  } catch { persistent = false; }
+}
+function renderLibrary() {
+  const rows = [
+    ['远岸','序岸','海面留声','studio'],
+    ['旧日放映厅','南岛','岛屿之间','island'],
+    ['潮汐来信','序岸',current.album || '无专辑信息',current.cover],
+    ['风停的时候','序岸','序岸 · 现场录音','live'],
+    ['云端电台','序岸','海面留声','studio'],
+    ['返程','南岛','岛屿之间','island'],
+    ['渡口','序岸','序岸 · 现场录音','live'],
+    ['落日之前','序岸','海面留声','studio'],
+    ['海的另一边','南岛','岛屿之间','island'],
+    ['北纬三十度','序岸','海面留声','studio']
+  ];
+  el('songs').innerHTML = rows.map(([title, artist, album, cover], i) => {
+    const playing = i === 2;
+    return '<tr' + (playing ? ' id="current"' : '') + '><td class="song-cell"><span class="row-state">' +
+      (playing ? '<svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor"><path d="M0 5h2v6H0zm4-4h2v10H4zm4 2h2v8H8z"/></svg>' : '') +
+      '</span>' + art(cover) + (playing ? '<button aria-label="查看潮汐来信的歌曲信息">' + title + '</button>' : title) +
+      '</td><td>' + artist + '</td><td>' + album + '</td></tr>';
+  }).join('');
+  el('current').onclick = openInfo;
+  el('current').oncontextmenu = event => { event.preventDefault(); openInfo(); };
+  el('artwork').innerHTML = art(current.cover);
+  el('byline').textContent = '序岸 · ' + (current.album || '无专辑信息');
+}
+function details(message = '') {
+  el('sheet').classList.remove('searching');
+  el('sheet').setAttribute('aria-labelledby', 'info-title');
+  el('search-view').hidden = true;
+  el('info').hidden = false;
+  el('album').textContent = current.album || '—';
+  el('year').textContent = current.year || '—';
+  el('cover').innerHTML = art(current.cover);
+  const added = changes().map(key => labels[key]);
+  el('source').textContent = added.length ? added.join('、') + '已保存到曲库' : '资料来自音频文件';
+  el('restore').hidden = !added.length;
+  el('notice').textContent = persistent ? message : '本次更改仅在当前页面有效';
+  el('sheet').scrollTop = 0;
+  if (el('sheet').open) el('find').focus();
+}
+function openInfo() {
+  details();
+  el('sheet').showModal();
+  el('find').focus();
+}
+el('artwork').onclick = openInfo;
+el('close').onclick = () => el('sheet').close();
+el('sheet').addEventListener('cancel', event => {
+  if (!el('search-view').hidden) {
+    event.preventDefault();
+    details();
+  }
+});
+el('cancel').onclick = () => details();
+el('find').onclick = () => {
+  el('info').hidden = true;
+  el('search-view').hidden = false;
+  el('sheet').classList.add('searching');
+  el('sheet').setAttribute('aria-labelledby', 'search-title');
+  el('sheet').scrollTop = 0;
+  searchTitle();
+  el('query').focus();
+};
+function searchTitle() {
+  el('query').value = '潮汐来信';
+  search();
+}
+function search() {
+  lastQuery = el('query').value.trim().toLowerCase();
+  const terms = lastQuery.split(/\s+/);
+  const results = candidates.filter(item => terms[0] && terms.every(term =>
+    [item.title, item.artist, item.album, item.year].some(value => value.toLowerCase().includes(term))));
+  el('options').replaceChildren();
+  el('results').hidden = el('compare').hidden = !results.length;
+  el('empty').hidden = !!results.length;
+  el('count').textContent = results.length + ' 个版本';
+  selected = null;
+  el('fields').replaceChildren();
+  updateSelection();
+  results.forEach(item => {
+    const button = document.createElement('button');
+    button.className = 'choice';
+    button.dataset.id = item.cover;
+    button.innerHTML = art(item.cover) + '<span><strong>' + item.title + '</strong><small>' +
+      item.artist + ' · ' + duration(item.seconds) + '</small><small>' + item.album + ' · ' + item.year + '</small></span>';
+    button.onclick = () => choose(item);
+    el('options').append(button);
+  });
+  if (results.length) choose(results[0]);
+}
+el('query').oninput = updateSelection;
+el('search-form').onsubmit = event => { event.preventDefault(); search(); };
+el('retry').onclick = searchTitle;
+function differences(item) {
+  const reasons = [];
+  if (item.artist !== '序岸') reasons.push('艺术家不同');
+  const delta = item.seconds - 227;
+  if (delta) reasons.push('时长比当前歌曲' + (delta > 0 ? '长' : '短') + Math.abs(delta) + ' 秒');
+  return reasons;
+}
+function preview(id, description) {
+  const button = document.createElement('button');
+  button.className = 'zoom';
+  button.title = '放大' + description + '封面';
+  button.setAttribute('aria-label', button.title);
+  button.innerHTML = art(id);
+  button.onclick = () => {
+    el('enlarged').innerHTML = art(id);
+    el('large').showModal();
+  };
+  return button;
+}
+el('large').onclick = () => el('large').close();
+function choose(item) {
+  if (selected === item) return;
+  selected = item;
+  for (const button of el('options').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.id === item.cover));
+  }
+  const issues = differences(item);
+  el('reason').className = issues.length ? 'caution' : 'good';
+  el('reason').textContent = issues.length ? issues.join('，') + '。请核对版本。' : '歌名、艺术家和时长一致。';
+  el('fields').replaceChildren();
+  for (const [key, name] of Object.entries(labels)) {
+    const row = document.createElement('div');
+    row.className = 'field' + (key === 'cover' ? ' artwork' : '');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.id = 'use-' + key;
+    checkbox.value = key;
+    checkbox.disabled = !item[key] || item[key] === current[key];
+    checkbox.checked = !issues.length && !current[key] && !checkbox.disabled;
+    checkbox.onchange = updateSelection;
+    const label = document.createElement('label');
+    label.append(checkbox, name);
+    row.append(label);
+    for (const value of [current[key], item[key]]) {
+      const cell = document.createElement('span');
+      if (key === 'cover' && value) cell.append(preview(value, row.children.length === 1 ? '当前' : '候选'));
+      else cell.textContent = value || '未填写';
+      if (!value) cell.className = 'empty';
+      if (row.children.length === 2) cell.classList.add('new');
+      row.append(cell);
+    }
+    el('fields').append(row);
+  }
+  updateSelection();
+}
+const checked = () => Array.from(el('fields').querySelectorAll('input:checked:not(:disabled)'), input => input.value);
+function updateSelection() {
+  const keys = checked();
+  const replacing = keys.filter(key => current[key]).map(key => labels[key]);
+  const changed = el('query').value.trim().toLowerCase() !== lastQuery;
+  el('save').disabled = changed || !selected || !keys.length;
+  if (changed) {
+    el('save').textContent = '保存到曲库';
+    el('selection').textContent = '搜索词已更改，按回车更新结果。';
+    return;
+  }
+  el('save').textContent = keys.length ? '保存 ' + keys.length + ' 项' : '保存到曲库';
+  let note;
+  if (!el('fields').querySelector('input:not(:disabled)')) note = '这三项已和曲库一致。';
+  else if (replacing.length) note = '将替换现有' + replacing.join('、') + '，保存后可恢复原资料。';
+  else if (keys.length) note = '只补充' + keys.map(key => labels[key]).join('、') + '，其余资料保持不变。';
+  else note = '勾选需要保存的项目。';
+  el('selection').textContent = note;
+}
+el('save').onclick = () => {
+  const keys = checked();
+  if (el('save').disabled || !selected || !keys.length) return;
+  for (const key of keys) current[key] = selected[key];
+  persist();
+  renderLibrary();
+  details('已保存 ' + keys.length + ' 项');
+};
+el('restore').onclick = () => {
+  el('restore-description').textContent = '将移除曲库中补充的' + changes().map(key => labels[key]).join('、') +
+    '，重新显示音频文件中的原资料。';
+  el('restore-dialog').showModal();
+};
+el('keep').onclick = () => el('restore-dialog').close();
+el('confirm').onclick = () => {
+  el('restore-dialog').close();
+  current = {...original};
+  persist();
+  renderLibrary();
+  details('已恢复原资料');
+};
+renderLibrary();
+openInfo();
+</script>
